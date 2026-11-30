@@ -99,3 +99,71 @@ export function resumoTecnico(erro: unknown): string {
     }
     return String(erro);
 }
+
+// ============================================================================
+// Story 2.78 — o card que volta porque já existe outro na etapa
+// ============================================================================
+
+/**
+ * Trecho fixo da mensagem do trigger `check_deal_duplicate`
+ * (`RAISE EXCEPTION 'Já existe um negócio para este contato no estágio "%". …'
+ * USING ERRCODE = 'unique_violation'`, migration
+ * `20260221200002_fix_function_search_path.sql`).
+ */
+export const FRASE_DO_TRIGGER_DE_CARD_REPETIDO = 'Já existe um negócio para este contato';
+
+/**
+ * O erro é o do trigger "mesmo contato + mesma etapa + card aberto"?
+ *
+ * Exige as DUAS coisas: código 23505 **e** a frase do trigger. Outro 23505
+ * (índice do leadgen, chave primária…) não é este caso, e a frase sem o código
+ * pode ser só um texto reembalado — os dois seguem o aviso da 2.37.
+ */
+export function ehCardRepetidoNaEtapa(erro: unknown): boolean {
+    if (!erro || typeof erro !== 'object') return false;
+    const { code, message } = erro as { code?: unknown; message?: unknown };
+    if (String(code ?? '') !== '23505') return false;
+    return typeof message === 'string' && message.includes(FRASE_DO_TRIGGER_DE_CARD_REPETIDO);
+}
+
+/**
+ * Quando o card que já está lá não foi achado (corrida, permissão) ou não há
+ * janela montada: diz o que aconteceu e onde procurar. Nunca "tente de novo" —
+ * tentar de novo nunca funciona neste caso.
+ */
+export function mensagemDeCardRepetidoSemJanela(nomeDoEstagio: string | null | undefined): string {
+    const destino = nomeDoEstagio?.trim();
+    const onde = destino ? `em "${destino}"` : 'nessa etapa';
+    return `Este lead já tem outro card ${onde}. Procure o card do lead nessa coluna.`;
+}
+
+/** Título da janela: `<nome do lead ou título do card> já tem um card em "<etapa>"`. */
+export function tituloDaJanelaDeCardRepetido(
+    nomeDoLead: string | null | undefined,
+    nomeDoEstagio: string | null | undefined
+): string {
+    const quem = nomeDoLead?.trim() || 'Este lead';
+    const destino = nomeDoEstagio?.trim();
+    return destino ? `${quem} já tem um card em "${destino}"` : `${quem} já tem um card nessa etapa`;
+}
+
+/** dd/mm no horário de Brasília; vazio quando a data não é válida. */
+export function dataCurtaDeBrasilia(iso: string | null | undefined): string {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const partes = Object.fromEntries(
+        new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' })
+            .formatToParts(d)
+            .map(p => [p.type, p.value])
+    );
+    return `${partes.day}/${partes.month}`;
+}
+
+/** Toast depois de juntar (D6). */
+export function mensagemDeCardsJuntados(nomeDoEstagio: string | null | undefined): string {
+    const destino = nomeDoEstagio?.trim();
+    return destino
+        ? `Cards juntados. O card de "${destino}" ficou com tudo.`
+        : 'Cards juntados. O card que já estava na etapa ficou com tudo.';
+}

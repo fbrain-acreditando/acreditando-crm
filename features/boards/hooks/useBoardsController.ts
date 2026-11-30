@@ -370,7 +370,14 @@ export const useBoardsController = () => {
   useEffect(() => {
     if (!searchParams) return;
     const dealIdFromUrl = searchParams.get('deal');
-    if (!dealIdFromUrl || dealIdConsumidoDaUrl.current === dealIdFromUrl) return;
+    // Story 2.78 (QA L1) — a URL já foi limpa: o próximo `?deal=` é um pedido
+    // NOVO, mesmo que seja o mesmo card ("Abrir o card existente" duas vezes).
+    // Enquanto o parâmetro segue legível, a guarda da 2.27 continua valendo.
+    if (!dealIdFromUrl) {
+      dealIdConsumidoDaUrl.current = null;
+      return;
+    }
+    if (dealIdConsumidoDaUrl.current === dealIdFromUrl) return;
 
     dealIdConsumidoDaUrl.current = dealIdFromUrl;
     // Story 2.74 (AC4) — o card pode estar fora dos 1.000 carregados: o

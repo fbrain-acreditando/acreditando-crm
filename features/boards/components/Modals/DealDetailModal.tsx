@@ -1,3 +1,4 @@
+import { useCardRepetido } from '@/store/cardRepetido';
 import React, { useState, useRef, useEffect, useId, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -215,6 +216,17 @@ export const DealDetailModal: React.FC<DealDetailModalProps> = ({ dealId, isOpen
     setCamposPendentes({});
     setAvisoPendencia(false);
   }, [dealId]);
+
+  // Story 2.78 (D6) — a janela do card repetido precisa saber qual card está
+  // aberto: se ela juntar e o card que sai for este, abre o que ficou.
+  const definirCardAberto = useCardRepetido((s) => s.definirCardAberto);
+  useEffect(() => {
+    if (!isOpen || !dealId) return;
+    definirCardAberto(dealId);
+    return () => {
+      if (useCardRepetido.getState().cardAbertoId === dealId) definirCardAberto(null);
+    };
+  }, [isOpen, dealId, definirCardAberto]);
 
   // Tags suggestions (local for now; Settings UI writes to the same key)
   const [availableTags, setAvailableTags] = usePersistedState<string[]>('crm_tags', []);

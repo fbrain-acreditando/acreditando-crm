@@ -20,10 +20,13 @@ import { contactsService } from '@/lib/supabase/contacts';
 import { useOptionalToast } from '@/context/ToastContext';
 import {
   deveAvisarDeFalha,
+  ehCardRepetidoNaEtapa,
+  mensagemDeCardRepetidoSemJanela,
   mensagemDeFalhaAoMover,
   nomeDoEstagioDestino,
   resumoTecnico,
 } from '@/features/deals/avisoDeMovimentacao';
+import { useCardRepetido } from '@/store/cardRepetido';
 import type { Deal, DealView, Board, Activity } from '@/types';
 import { preservaVendaAoArquivar } from '@/features/deals/arquivamentoDeCard';
 
@@ -408,10 +411,16 @@ export const useMoveDeal = () => {
       // Abortar por navegação/desmontagem não é falha de gravação: avisar aí
       // ensinaria a ignorar o aviso.
       if (deveAvisarDeFalha(erro)) {
-        showToast(
-          mensagemDeFalhaAoMover(nomeDoEstagioDestino(variables?.board, variables?.targetStageId)),
-          'error'
-        );
+        const nomeDoEstagio = nomeDoEstagioDestino(variables?.board, variables?.targetStageId);
+
+        // Story 2.78 — o banco recusou porque o lead JÁ TEM um card aberto nesta
+        // etapa. "Tente de novo" nunca funciona aqui: em vez do aviso da 2.37,
+        // a janela que oferece abrir o card existente ou juntar os dois.
+        if (ehCardRepetidoNaEtapa(erro)) {
+          return avisarCardRepetido(variables, nomeDoEstagio, showToast);
+        }
+
+        showToast(mensagemDeFalhaAoMover(nomeDoEstagio), 'error');
       }
     },
 
@@ -434,6 +443,45 @@ export const useMoveDeal = () => {
     },
   });
 };
+
+/**
+ * Story 2.78 (D2/D3) — acha o card que já está na etapa e abre a janela.
+ *
+ * Não achou (corrida, permissão), falhou a busca ou não há janela montada ⇒
+ * toast que diz onde procurar. Nunca silêncio e nunca "tente de novo".
+ */
+async function avisarCardRepetido(
+  variables: MoveDealParams | undefined,
+  nomeDoEstagio: string | null,
+  showToast: (mensagem: string, tipo?: 'success' | 'error' | 'info' | 'warning') => void
+): Promise<void> {
+  const semJanela = () => showToast(mensagemDeCardRepetidoSemJanela(nomeDoEstagio), 'error');
+  const deal = variables?.deal;
+  if (!variables || !deal?.contactId) return semJanela();
+
+  try {
+    const { data: existente, error } = await dealsService.buscarCardAbertoNaEtapa({
+      contactId: deal.contactId,
+      stageId: variables.targetStageId,
+      exceptoId: variables.dealId,
+      organizationId: deal.organizationId ?? null,
+    });
+    const estado = useCardRepetido.getState();
+    if (error || !existente || estado.janelasMontadas === 0) return semJanela();
+
+    const contactName = (deal as Partial<DealView>).contactName;
+    estado.abrir({
+      perdedorId: variables.dealId,
+      nomeDoLead: contactName?.trim() || deal.title || '',
+      estagioId: variables.targetStageId,
+      nomeDoEstagio,
+      existente,
+    });
+  } catch (e) {
+    console.error('[useMoveDeal] falha ao procurar o card repetido:', resumoTecnico(e));
+    semJanela();
+  }
+}
 
 /**
  * Hook React `useMoveDealSimple` que encapsula uma lógica reutilizável.
