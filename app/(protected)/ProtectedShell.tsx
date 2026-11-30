@@ -10,6 +10,7 @@ import { AuthProvider } from '@/context/AuthContext'
 import { AIProvider } from '@/context/AIContext'
 import Layout from '@/components/Layout'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { JanelaCardRepetido } from '@/features/deals/components/JanelaCardRepetido'
 
 export default function ProtectedShell({
     children,
@@ -31,6 +32,9 @@ export default function ProtectedShell({
                         <AIProvider>
                             <TooltipProvider delayDuration={200}>
                                 {shouldUseAppShell ? <Layout>{children}</Layout> : children}
+                                {/* Story 2.78 — montada UMA vez, depois do conteúdo (fica por cima do
+                                    DealDetailModal): quadro, barra de etapas do card e cockpit alcançam. */}
+                                <JanelaCardRepetido />
                             </TooltipProvider>
                         </AIProvider>
                     </AuthProvider>

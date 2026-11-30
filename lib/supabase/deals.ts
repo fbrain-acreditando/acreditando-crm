@@ -23,6 +23,14 @@ import {
   LIMITE_DA_BUSCA_NO_BANCO,
   LIMITE_DE_CONTATOS_DA_BUSCA,
 } from './buscaDeCards';
+import { ehCardRepetidoNaEtapa } from '@/features/deals/avisoDeMovimentacao';
+
+/** Story 2.78 — o card aberto do mesmo lead que já está na etapa de destino. */
+export interface CardAbertoNaEtapa {
+  id: string;
+  title: string;
+  createdAt: string | null;
+}
 
 // =============================================================================
 // Organization inference (client-side, RLS-safe)
@@ -690,6 +698,13 @@ export const dealsService = {
         .eq('id', id);
 
       if (error) {
+        // Story 2.78 — o erro do trigger `check_deal_duplicate` (mesmo contato +
+        // mesma etapa + card aberto) sai INTEIRO: `code` 23505 e a frase do banco.
+        // Era trocado pela frase abaixo, sem `code` e falando de "título" — e o
+        // `onError` do `useMoveDeal` não tinha como reconhecer o caso.
+        if (ehCardRepetidoNaEtapa(error)) {
+          return { error: error as unknown as Error };
+        }
         // Trata erro de duplicidade do backend
         if (error.code === '23505' || error.message?.includes('unique_violation') || error.message?.includes('Já existe um negócio')) {
           return {
@@ -702,6 +717,47 @@ export const dealsService = {
       return { error: null };
     } catch (e) {
       return { error: e as Error };
+    }
+  },
+
+  /**
+   * Story 2.78 (D2) — o card ABERTO do mesmo contato na etapa de destino, que
+   * não seja o card que ela estava movendo. Roda sob RLS (cliente do navegador).
+   * `data: null` sem erro = não achou (corrida, permissão).
+   */
+  async buscarCardAbertoNaEtapa(params: {
+    contactId: string;
+    stageId: string;
+    exceptoId: string;
+    organizationId?: string | null;
+  }): Promise<{ data: CardAbertoNaEtapa | null; error: Error | null }> {
+    try {
+      if (!supabase) return { data: null, error: new Error('Supabase não configurado') };
+      if (!isValidUUID(params.contactId) || !isValidUUID(params.stageId) || !isValidUUID(params.exceptoId)) {
+        return { data: null, error: null };
+      }
+      let consulta = supabase
+        .from('deals')
+        .select('id, title, created_at')
+        .eq('contact_id', params.contactId)
+        .eq('stage_id', params.stageId)
+        .is('deleted_at', null)
+        .eq('is_won', false)
+        .eq('is_lost', false)
+        .neq('id', params.exceptoId);
+      if (params.organizationId && isValidUUID(params.organizationId)) {
+        consulta = consulta.eq('organization_id', params.organizationId);
+      }
+      const { data, error } = await consulta
+        .order('created_at', { ascending: true })
+        .limit(1)
+        .maybeSingle();
+      if (error) return { data: null, error };
+      if (!data) return { data: null, error: null };
+      const linha = data as { id: string; title: string | null; created_at: string | null };
+      return { data: { id: linha.id, title: linha.title ?? '', createdAt: linha.created_at ?? null }, error: null };
+    } catch (e) {
+      return { data: null, error: e as Error };
     }
   },
 
