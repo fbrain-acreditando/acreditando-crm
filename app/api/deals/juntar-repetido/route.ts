@@ -14,14 +14,17 @@ import { isAllowedOrigin } from '@/lib/security/sameOrigin';
 import { ehUuid, juntarCardRepetido } from '@/lib/deals/juntarCardRepetido';
 
 export async function POST(req: Request) {
-  if (!isAllowedOrigin(req)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  if (!isAllowedOrigin(req)) return NextResponse.json(
+      { error: 'O pedido foi recusado por segurança. Recarregue a página e tente de novo.' },
+      { status: 403 }
+    );
 
   try {
     const supabase = await createClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
-    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    if (!user) return NextResponse.json({ error: 'Sua sessão expirou. Entre de novo no CRM.' }, { status: 401 });
 
     const { data: profile } = await supabase
       .from('profiles')
@@ -29,7 +32,7 @@ export async function POST(req: Request) {
       .eq('id', user.id)
       .maybeSingle();
     const orgId = (profile as { organization_id?: string | null } | null)?.organization_id;
-    if (!orgId) return NextResponse.json({ error: 'Perfil não encontrado.' }, { status: 404 });
+    if (!orgId) return NextResponse.json({ error: 'Não encontramos o seu perfil. Entre de novo no CRM.' }, { status: 404 });
 
     let corpo: Record<string, unknown> | null = null;
     try {

@@ -18,6 +18,7 @@
  *   (sem policy de UPDATE) e `audit_logs` (sem policy de INSERT). Sempre depois
  *   da checagem de dono e filtrando `organization_id`.
  */
+import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 export const TITULO_DA_NOTA_DE_JUNCAO = 'Card duplicado juntado a este';
@@ -46,6 +47,10 @@ export const TEXTOS_DA_JUNCAO = {
   falhaNoMeio: (o_que: string) =>
     `Não deu para juntar os cards (${o_que}). Nenhum card foi excluído; tente juntar de novo.`,
   leituraNaoConfere: 'A junção foi feita, mas a conferência final não bateu. Avise o suporte.',
+  /** QA L3 — o soft delete também passa pelo trigger `check_deal_duplicate`. */
+  outroCardNaOrigem: (etapa: string | null) =>
+    `Não dá para juntar: este lead tem mais um card aberto em "${etapa || 'outra etapa'}". ` +
+    'Abra esse outro card e resolva por ele antes de juntar.',
 } as const;
 
 export interface ResultadoDaJuncao {
@@ -88,6 +93,16 @@ export function dataHoraDeBrasilia(iso: string | null | undefined): string {
   return `${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute}`;
 }
 
+/**
+ * QA L5 — id determinístico da nota (md5 no formato uuid), como a 2.62: duas
+ * junções simultâneas do mesmo par gravam no MESMO id e a segunda não duplica
+ * (`upsert … ignoreDuplicates` = `on conflict do nothing`).
+ */
+export function idDaNota(perdedorId: string): string {
+  const x = createHash('md5').update(`2.78:${perdedorId.toLowerCase()}`).digest('hex');
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
+}
+
 export function marcaDaNota(perdedorId: string): string {
   return `ref. 2.78/${perdedorId}`;
 }
@@ -117,6 +132,13 @@ export function unirEtiquetas(doQueFica: string[] | null, doQueSai: string[] | n
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const ehUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
+
+/** QA L3 — erro do trigger "mesmo contato + mesma etapa + card aberto". */
+function ehTravaDeCardRepetido(erro: { code?: string; message?: string } | null | undefined): boolean {
+  return String(erro?.code ?? '') === '23505' && (erro?.message ?? '').includes('Já existe um negócio para este contato');
+}
+
+class TravaNaOrigem extends Error {}
 
 class FalhaNoMeio extends Error {
   constructor(public readonly etapa: string, public readonly detalhe: string) {
@@ -169,6 +191,26 @@ export async function juntarCardRepetido(params: {
       .limit(1);
     if (error) return { status: 500, corpo: { error: 'Não deu para conferir a fila da IA. Tente de novo.' } };
     if ((data ?? []).length > 0) return recusa(TEXTOS_DA_JUNCAO.filaDaIa);
+  }
+
+  // --- QA L3: o soft delete do perdedor passa pelo `check_deal_duplicate` (o
+  // trigger não olha `deleted_at`). Se o lead tem OUTRO card aberto na etapa de
+  // origem do perdedor, a exclusão falharia sempre: recusa antes de escrever.
+  const nomeDaEtapaDeOrigem = await nomeDaEtapaDoCard(db, perdedor.stage_id);
+  if (perdedor.stage_id) {
+    const { data: outros, error } = await db
+      .from('deals')
+      .select('id')
+      .eq('organization_id', orgId)
+      .eq('contact_id', perdedor.contact_id)
+      .eq('stage_id', perdedor.stage_id)
+      .is('deleted_at', null)
+      .eq('is_won', false)
+      .eq('is_lost', false)
+      .neq('id', perdedorId)
+      .limit(1);
+    if (error) return { status: 500, corpo: { error: 'Não deu para ler os cards. Tente de novo.' } };
+    if ((outros ?? []).length > 0) return recusa(TEXTOS_DA_JUNCAO.outroCardNaOrigem(nomeDaEtapaDeOrigem));
   }
 
   const etapaAntes = sobrevivente.stage_id;
@@ -247,25 +289,28 @@ export async function juntarCardRepetido(params: {
       (n.description ?? '').includes(marca)
     );
     if (!jaTemNota) {
-      const nomeDaEtapa = await nomeDaEtapaDoCard(db, perdedor.stage_id);
       const agoraIso = agora().toISOString();
       const { data, error } = await db
         .from('activities')
-        .insert({
-          organization_id: orgId,
-          deal_id: sobreviventeId,
-          contact_id: sobrevivente.contact_id,
-          type: 'NOTE',
-          title: TITULO_DA_NOTA_DE_JUNCAO,
-          description: textoDaNota({ perdedor, nomeDaEtapa, agoraIso }),
-          date: agoraIso,
-          completed: true,
-          owner_id: userId,
-        })
+        .upsert(
+          {
+            id: idDaNota(perdedorId),
+            organization_id: orgId,
+            deal_id: sobreviventeId,
+            contact_id: sobrevivente.contact_id,
+            type: 'NOTE',
+            title: TITULO_DA_NOTA_DE_JUNCAO,
+            description: textoDaNota({ perdedor, nomeDaEtapa: nomeDaEtapaDeOrigem, agoraIso }),
+            date: agoraIso,
+            completed: true,
+            owner_id: userId,
+          },
+          { onConflict: 'id', ignoreDuplicates: true }
+        )
         .select('id');
       if (error) throw new FalhaNoMeio('gravar a nota', error.message);
-      if ((data ?? []).length !== 1) throw new FalhaNoMeio('gravar a nota', 'nota não gravada');
-      notaGravada = true;
+      // 0 linhas = a nota já existia com o mesmo id (junção simultânea): ok.
+      notaGravada = (data ?? []).length === 1;
     }
 
     // --- Passo 7: POR ÚLTIMO, o soft delete do card que sai ------------------
@@ -277,9 +322,27 @@ export async function juntarCardRepetido(params: {
       .eq('organization_id', orgId)
       .is('deleted_at', null)
       .select('id');
-    if (erroExcluir) throw new FalhaNoMeio('excluir o card repetido', erroExcluir.message);
-    if ((excluidos ?? []).length !== 1) throw new FalhaNoMeio('excluir o card repetido', 'card não atualizado');
+    if (erroExcluir) {
+      if (ehTravaDeCardRepetido(erroExcluir)) throw new TravaNaOrigem();
+      throw new FalhaNoMeio('excluir o card repetido', erroExcluir.message);
+    }
+    if ((excluidos ?? []).length !== 1) {
+      // QA L5 — outra junção do mesmo par chegou antes: o card já está excluído.
+      const { data: jaExcluido } = await db
+        .from('deals')
+        .select('id, deleted_at')
+        .eq('id', perdedorId)
+        .eq('organization_id', orgId)
+        .maybeSingle();
+      if (!(jaExcluido as { deleted_at?: string | null } | null)?.deleted_at) {
+        throw new FalhaNoMeio('excluir o card repetido', 'card não atualizado');
+      }
+    }
   } catch (e) {
+    if (e instanceof TravaNaOrigem) {
+      await registrar('recusado_outro_card_na_origem', { etapa: 'excluir o card repetido' });
+      return recusa(TEXTOS_DA_JUNCAO.outroCardNaOrigem(nomeDaEtapaDeOrigem));
+    }
     const falha = e instanceof FalhaNoMeio ? e : new FalhaNoMeio('inesperado', e instanceof Error ? e.message : String(e));
     console.error('[deals/juntar-repetido] falha no meio:', falha.etapa, falha.detalhe);
     await registrar('falha', { etapa: falha.etapa });
@@ -329,9 +392,11 @@ function recusa(mensagem: string): ResultadoDaJuncao {
 async function nomeDaEtapaDoCard(db: SupabaseClient, stageId: string | null): Promise<string | null> {
   if (!stageId) return null;
   try {
-    const { data } = await db.from('board_stages').select('name').eq('id', stageId).maybeSingle();
-    const nome = (data as { name?: string | null } | null)?.name;
-    return nome?.trim() || null;
+    // QA L2 — o mesmo campo da tela (`boards.ts`: `label || name`). Etapa nova
+    // grava só `label`; etapa renomeada muda o `label`.
+    const { data } = await db.from('board_stages').select('label, name').eq('id', stageId).maybeSingle();
+    const linha = data as { label?: string | null; name?: string | null } | null;
+    return linha?.label?.trim() || linha?.name?.trim() || null;
   } catch {
     return null;
   }

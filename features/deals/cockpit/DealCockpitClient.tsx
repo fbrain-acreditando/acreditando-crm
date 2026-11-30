@@ -27,6 +27,7 @@ import { useContacts } from '@/lib/query/hooks/useContactsQuery';
 import { useBoards } from '@/lib/query/hooks/useBoardsQuery';
 import { useActivities, useCreateActivity } from '@/lib/query/hooks/useActivitiesQuery';
 import { useMoveDealSimple } from '@/lib/query/hooks';
+import { ehCardRepetidoNaEtapa } from '@/features/deals/avisoDeMovimentacao';
 import { normalizePhoneE164 } from '@/lib/phone';
 
 import { useAIDealAnalysis, deriveHealthFromProbability } from '@/features/inbox/hooks/useAIDealAnalysis';
@@ -1384,6 +1385,10 @@ export default function DealCockpitClient({ dealId }: { dealId?: string }) {
           pushToast('Etapa atualizada (sem log)', 'neutral');
         }
       } catch (e) {
+        // Story 2.78 (QA M1) — card repetido na etapa: o `onError` do
+        // `useMoveDeal` já abriu a janela (ou o aviso que diz onde procurar).
+        // Um segundo aviso aqui contradiria a janela.
+        if (ehCardRepetidoNaEtapa(e)) return;
         pushToast(errorMessage(e, 'Não foi possível mover etapa.'), 'danger');
       }
     },

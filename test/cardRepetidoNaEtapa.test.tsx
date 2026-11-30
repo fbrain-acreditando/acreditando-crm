@@ -12,7 +12,8 @@ import React from 'react';
 import { act, render, renderHook, screen, waitFor, fireEvent } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from '@/context/ToastContext';
-import { useMoveDeal } from '@/lib/query/hooks/useMoveDeal';
+import { useMoveDeal, useMoveDealSimple } from '@/lib/query/hooks/useMoveDeal';
+import { ehCardRepetidoNaEtapa } from '@/features/deals/avisoDeMovimentacao';
 import { DEALS_VIEW_KEY } from '@/lib/query/queryKeys';
 import { JanelaCardRepetido } from '@/features/deals/components/JanelaCardRepetido';
 import { useCardRepetido } from '@/store/cardRepetido';
@@ -261,6 +262,35 @@ describe('D6 — juntar pela janela', () => {
     const cache = queryClient.getQueryData(DEALS_VIEW_KEY) as { id: string }[];
     expect(cache.map((d) => d.id)).toContain(PERDEDOR);
     vi.unstubAllGlobals();
+  });
+});
+
+describe('QA M1 — cockpit: um aviso só', () => {
+  it('🎯 o moveDeal do cockpit rejeita com o erro reconhecível ⇒ o catch do cockpit pula o 2º aviso; a janela abre', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          {children}
+          <JanelaCardRepetido />
+        </ToastProvider>
+      </QueryClientProvider>
+    );
+    const { result } = renderHook(() => useMoveDealSimple(board), { wrapper });
+
+    let rejeitado: unknown = null;
+    await act(async () => {
+      try {
+        await result.current.moveDeal(deal, PROFISSIONAL);
+      } catch (e) {
+        rejeitado = e;
+      }
+    });
+
+    // É exatamente o que o `catch` de `DealCockpitClient.handleStageChange` recebe.
+    expect(ehCardRepetidoNaEtapa(rejeitado)).toBe(true);
+    await screen.findByRole('dialog');
+    expect(textoDosAvisos()).not.toContain('Não foi possível mover');
   });
 });
 

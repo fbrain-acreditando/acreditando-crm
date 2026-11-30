@@ -51,7 +51,7 @@ vi.mock('@/lib/supabase/staticAdminClient', () => ({
 }));
 
 import { POST } from '@/app/api/deals/juntar-repetido/route';
-import { TITULO_DA_NOTA_DE_JUNCAO, TEXTOS_DA_JUNCAO } from '@/lib/deals/juntarCardRepetido';
+import { TITULO_DA_NOTA_DE_JUNCAO, TEXTOS_DA_JUNCAO, idDaNota } from '@/lib/deals/juntarCardRepetido';
 
 const ORG = '0b5c3f9e-1111-4111-8111-000000000001';
 const OUTRA_ORG = '0b5c3f9e-1111-4111-8111-000000000002';
@@ -199,10 +199,37 @@ describe('AC6 — recusas sem nenhuma escrita', () => {
     expect(db.escritas).toEqual([]);
   };
 
-  it('401 sem sessão', async () => {
+  it('401 sem sessão, com texto em português (QA L4)', async () => {
     h.user = null;
     const r = await POST(pedir());
     expect(r.status).toBe(401);
+    expect((await r.json()).error).toBe('Sua sessão expirou. Entre de novo no CRM.');
+    semEscrita();
+  });
+
+  it('403 de outra origem, com texto em português (QA L4)', async () => {
+    const r = await POST(
+      new Request('http://localhost/api/deals/juntar-repetido', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'https://outro-site.example', host: 'localhost' },
+        body: JSON.stringify({ perdedorId: PERDEDOR, sobreviventeId: SOBREVIVENTE }),
+      })
+    );
+    expect(r.status).toBe(403);
+    const texto = (await r.json()).error as string;
+    expect(texto).toContain('recusado por segurança');
+    expect(texto).not.toMatch(/forbidden/i);
+    semEscrita();
+  });
+
+  it('🎯 QA L3 — o lead tem OUTRO card aberto na etapa de origem ⇒ 409 claro, nada escrito', async () => {
+    db.tabelas.deals.push(card('d0000000-0000-4000-8000-000000000003', { title: 'Lead Fictício — outro' }));
+    const r = await POST(pedir());
+    expect(r.status).toBe(409);
+    const texto = (await r.json()).error as string;
+    expect(texto).toBe(TEXTOS_DA_JUNCAO.outroCardNaOrigem('Lead novo'));
+    expect(texto).toContain('mais um card aberto em "Lead novo"');
+    expect(texto.toLowerCase()).not.toContain('tente');
     semEscrita();
   });
 
@@ -315,6 +342,54 @@ describe('AC7 — falha no meio', () => {
     expect(r3.status).toBe(200);
     expect(notasDeJuncao()).toHaveLength(1);
     expect(deal(PERDEDOR).deleted_at).toBeTruthy();
+  });
+});
+
+describe('QA rodada 1 — L2, L3 (corrida), L5', () => {
+  it('🎯 L2 — a nota usa o `label` da etapa (o que a tela mostra), com o `name` de reserva', async () => {
+    db.tabelas.board_stages[0] = { id: ETAPA_LEAD_NOVO, name: 'Lead novo', label: 'Novos contatos' };
+    await POST(pedir());
+    expect(notasDeJuncao()[0].description).toContain('Etapa em que estava: Novos contatos');
+  });
+
+  it('🎯 L3 — a trava dispara só na exclusão (corrida) ⇒ 409 claro, sem "tente de novo"', async () => {
+    deal(PERDEDOR).tags = ['quente']; // sem etiqueta nova: o 1º update de deals é a exclusão
+    db.antesDaProxima('deals', 'update', () => {
+      db.tabelas.deals.push(card('d0000000-0000-4000-8000-000000000003', { title: 'Lead Fictício — outro' }));
+    });
+    const r = await POST(pedir());
+    expect(r.status).toBe(409);
+    expect((await r.json()).error).toBe(TEXTOS_DA_JUNCAO.outroCardNaOrigem('Lead novo'));
+    expect(deal(PERDEDOR).deleted_at).toBeNull();
+    expect(db.tabelas.audit_logs.at(-1)?.details.resultado).toBe('recusado_outro_card_na_origem');
+  });
+
+  it('🎯 L5 — junção simultânea: a nota tem id fixo e não duplica; o card já excluído pela outra termina em 200', async () => {
+    db.antesDaProxima('activities', 'upsert', () => {
+      // A outra junção gravou a nota (mesmo id) entre a leitura e a gravação desta.
+      db.tabelas.activities.push({
+        id: idDaNota(PERDEDOR),
+        organization_id: ORG,
+        deal_id: SOBREVIVENTE,
+        type: 'NOTE',
+        title: TITULO_DA_NOTA_DE_JUNCAO,
+        description: `… (ref. 2.78/${PERDEDOR})`,
+      });
+    });
+    db.antesDaProxima('deals', 'update', () => undefined); // etiquetas
+    db.antesDaProxima('deals', 'update', () => {
+      deal(PERDEDOR).deleted_at = '2026-11-30T15:05:00.000Z'; // a outra junção excluiu antes
+    });
+    const r = await POST(pedir());
+    expect(r.status).toBe(200);
+    expect(notasDeJuncao()).toHaveLength(1);
+    expect(notasDeJuncao()[0].id).toBe(idDaNota(PERDEDOR));
+  });
+
+  it('o id da nota é determinístico por card que sai', () => {
+    expect(idDaNota(PERDEDOR)).toBe(idDaNota(PERDEDOR.toUpperCase()));
+    expect(idDaNota(PERDEDOR)).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    expect(idDaNota(PERDEDOR)).not.toBe(idDaNota(SOBREVIVENTE));
   });
 });
 

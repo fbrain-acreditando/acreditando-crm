@@ -15,8 +15,7 @@ import { supabase } from '@/lib/supabase';
 import { queryKeys, DEALS_VIEW_KEY } from '@/lib/query/queryKeys';
 import {
   normalizarDealDoRealtime,
-  mesclarDealDoRealtime,
-  linhaDoRealtimeEhMaisNova,
+  aplicarUpdateDeDealNoQuadro,
 } from './normalizeDealRow';
 import type { DealView } from '@/types';
 import type { MessagingMessage } from '@/lib/messaging';
@@ -596,28 +595,16 @@ export function useRealtimeSync(
               // A protecao que aquela regra tentava dar (o card "pular de volta"
               // por cima do otimismo) continua, agora pelo timestamp: evento fora
               // de ordem chega com `updated_at` mais antigo e e descartado.
+              //
+              // Story 2.78 (QA H1) — a mesma regra, agora com o soft delete:
+              // linha com `deleted_at` SAI do quadro e nunca é reinserida.
               queryClient.setQueryData<DealView[]>(DEALS_VIEW_KEY, (old) => {
                 if (!old || !Array.isArray(old)) return old;
-
-                const indice = old.findIndex((d) => d.id === dealId);
-
-                // Deal ausente do cache (criado em outra aba): normaliza e entra.
-                // ⚠️ Antes entrava a linha CRUA em snake_case, virando um card com
-                // os campos todos vazios ate o proximo fetch.
-                if (indice === -1) {
-                  return [...old, normalizarDealDoRealtime(newData) as DealView];
-                }
-
-                const atual = old[indice];
-                const chegouUpdatedAt = (newData.updated_at ?? newData.updatedAt) as string | undefined;
-                if (!linhaDoRealtimeEhMaisNova(atual.updatedAt, chegouUpdatedAt)) {
-                  return old;
-                }
-
-                const proximo = [...old];
-                proximo[indice] = mesclarDealDoRealtime(atual, newData);
-                return proximo;
+                return aplicarUpdateDeDealNoQuadro(old, newData);
               });
+              if (newData.deleted_at !== null && newData.deleted_at !== undefined && dealId) {
+                queryClient.removeQueries({ queryKey: queryKeys.deals.detail(dealId) });
+              }
 
               // Still invalidate dashboard stats (they need recalculation)
               queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.stats });

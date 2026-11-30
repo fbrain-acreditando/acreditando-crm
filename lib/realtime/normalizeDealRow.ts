@@ -87,3 +87,43 @@ export function linhaDoRealtimeEhMaisNova(
 
   return daLinha >= doCache;
 }
+
+/**
+ * Story 2.78 (QA H1) — o UPDATE de `deals` que chega pelo Realtime, aplicado ao
+ * quadro (`DEALS_VIEW_KEY`).
+ *
+ * 🪤 `transformDeal` NÃO mapeia `deleted_at` (de propósito: `Deal` não expõe
+ * `deletedAt`). Por isso a decisão "este card foi excluído?" é tomada na linha
+ * CRUA, antes de normalizar. Sem isto, o soft delete (que chega como UPDATE):
+ *  - para quem juntou os cards: se o evento chega DEPOIS de a janela tirar o
+ *    card do cache, o ramo "card ausente = criado em outra aba" o RECOLOCAVA;
+ *  - para as outras abas: só mesclava, e o card excluído seguia visível até F5
+ *    (a armadilha da 2.16 no `CLAUDE.md`).
+ *
+ * Excluído ⇒ sai do quadro (ausente continua ausente), sem olhar `updated_at`:
+ * exclusão não volta por um evento fora de ordem.
+ */
+export function aplicarUpdateDeDealNoQuadro(
+  doCache: DealView[],
+  linha: Record<string, unknown>
+): DealView[] {
+  const dealId = linha.id as string;
+  const indice = doCache.findIndex((d) => d.id === dealId);
+
+  if (linha.deleted_at !== null && linha.deleted_at !== undefined) {
+    return indice === -1 ? doCache : doCache.filter((d) => d.id !== dealId);
+  }
+
+  // Deal ausente do cache (criado em outra aba): normaliza e entra.
+  if (indice === -1) {
+    return [...doCache, normalizarDealDoRealtime(linha) as DealView];
+  }
+
+  const atual = doCache[indice];
+  const chegouUpdatedAt = (linha.updated_at ?? linha.updatedAt) as string | undefined;
+  if (!linhaDoRealtimeEhMaisNova(atual.updatedAt, chegouUpdatedAt)) return doCache;
+
+  const proximo = [...doCache];
+  proximo[indice] = mesclarDealDoRealtime(atual, linha);
+  return proximo;
+}

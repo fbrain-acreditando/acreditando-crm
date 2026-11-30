@@ -539,6 +539,24 @@ describe('AC4 — ?deal=<id> abre qualquer card', () => {
     await waitFor(() => expect(idsNoCache()).toEqual([ID_NO_QUADRO]));
   });
 
+  it('2.78 (QA L1) — o MESMO ?deal= depois de a URL ser limpa abre de novo ("Abrir o card existente" 2×)', async () => {
+    h.searchParams = new URLSearchParams(`deal=${ID_ANTIGO}`);
+    const { result, rerender } = renderHook(() => useBoardsController(), { wrapper });
+    await waitFor(() => expect(result.current.selectedDealId).toBe(ID_ANTIGO));
+
+    // Fecha e a URL é limpa (o router.replace do efeito).
+    act(() => result.current.setSelectedDealId(null));
+    h.searchParams = new URLSearchParams();
+    rerender();
+    await new Promise(r => setTimeout(r, 20));
+    expect(result.current.selectedDealId).toBeNull();
+
+    // A janela do card repetido pede o mesmo card outra vez.
+    h.searchParams = new URLSearchParams(`deal=${ID_ANTIGO}`);
+    rerender();
+    await waitFor(() => expect(result.current.selectedDealId).toBe(ID_ANTIGO));
+  });
+
   it('enquanto a janela está aberta, o card do ?deal= sobrevive à recarga', async () => {
     h.searchParams = new URLSearchParams(`deal=${ID_ANTIGO}`);
     const { result } = renderHook(() => useBoardsController(), { wrapper });
