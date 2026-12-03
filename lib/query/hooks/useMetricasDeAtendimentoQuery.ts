@@ -35,12 +35,12 @@ export interface MetricasDeAtendimento {
     /**
      * Conversas em que o LEAD mandou a primeira mensagem.
      *
-     * ⚠️ Rotulado "Leads que chegaram no WhatsApp", **não** "Leads de anúncio":
+     * ⚠️ Rotulado "Conversas que o lead começou", **não** "Leads de anúncio":
      * não existe atribuição de anúncio nesta base — os 5 canais são `whatsapp`,
      * a tabela `leads` está vazia e `contacts.source` tem um valor único.
      */
     chegaram: number;
-    /** Conversas em que a EQUIPE mandou a primeira mensagem (leads orgânicos). */
+    /** Conversas em que a EQUIPE mandou a primeira mensagem (pode incluir automática). */
     euAbordei: number;
     /** Conversas que a IA transferiu — daí em diante o atendimento é humano. */
     chegaramAteMim: number;
@@ -71,7 +71,7 @@ export interface MetricasDeAtendimento {
      */
     coberturaDesde: string | null;
     /**
-     * Data do deal mais antigo vivo — a cobertura do "Total de Leads".
+     * Data do deal mais antigo vivo — a cobertura de "Leads (cards criados)".
      *
      * É **mais curta** que `coberturaDesde`: medido em 19/08, os 491 deals vivos
      * foram TODOS criados em agosto, porque a story 2.24 apagou fisicamente os de
