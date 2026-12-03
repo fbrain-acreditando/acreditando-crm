@@ -62,10 +62,10 @@ export function avisoDeCobertura(
 }
 
 /**
- * Aviso de cobertura do **Total de Leads**, que é mais curta que a de conversas.
+ * Aviso de cobertura de **Leads (cards criados)**, que é mais curta que a de conversas.
  *
  * 🔑 Medido em 19/08: os 491 deals vivos foram **todos** criados em agosto — a
- * story 2.24 apagou fisicamente os de julho. Então "Total de Leads" num período
+ * story 2.24 apagou fisicamente os de julho. Então "Leads (cards criados)" num período
  * de julho devolve `0`, e zero que parece medição é pior que ausência de número.
  *
  * Separado de {@link avisoDeCobertura} de propósito: são duas coberturas
@@ -92,15 +92,17 @@ export function avisoDeCoberturaDeDeals(
         timeZone: FUSO_DA_OPERACAO,
     });
 
-    return `O "Total de Leads" conta cards do funil, e o card mais antigo é de ${dia} — períodos anteriores devolvem zero por ausência de card, não por ausência de lead.`;
+    return `"Leads (cards criados)" conta cards do funil, e o card mais antigo é de ${dia} — períodos anteriores devolvem zero por ausência de card, não por ausência de lead.`;
 }
 
 /**
  * AC10 — a identidade que faz o painel "bater".
  *
- * Toda conversa do período ou foi iniciada pelo lead, ou pela equipe: não há
- * terceira opção. E toda transferência sai de uma conversa iniciada pelo lead —
- * medido em 19/08: as 203 transferências são, todas, de conversas do tipo `lead`.
+ * Toda conversa do período ou foi iniciada pelo lead, ou pela equipe. E toda
+ * conversa sem resposta é, pela consulta, uma conversa que o lead começou.
+ *
+ * ⚠️ "transferidas ≤ conversas do lead" saiu daqui na story 2.79: a consulta
+ * conta transferência em qualquer conversa, então a regra podia dar alarme falso.
  *
  * 🔑 Por que virou função testada em vez de comentário: a queixa que originou a
  * story 2.46 foi literalmente *"esses números não estão batendo"*. Uma identidade
@@ -116,18 +118,13 @@ export function inconsistenciasDoPainel(m: {
 }): string[] {
     const problemas: string[] = [];
 
-    if (m.chegaramAteMim > m.chegaram) {
-        problemas.push(
-            `transferidos (${m.chegaramAteMim}) não pode passar de quem chegou pelo WhatsApp (${m.chegaram})`
-        );
-    }
     if (m.semResposta > m.chegaram) {
         problemas.push(
-            `sem resposta (${m.semResposta}) não pode passar de quem chegou pelo WhatsApp (${m.chegaram})`
+            `conversas sem resposta (${m.semResposta}) não podem passar das conversas que o lead começou (${m.chegaram})`
         );
     }
     if (m.chegaram < 0 || m.euAbordei < 0 || m.chegaramAteMim < 0 || m.semResposta < 0) {
-        problemas.push('há contagem negativa — a query devolveu algo impossível');
+        problemas.push('há contagem negativa, o que é impossível');
     }
 
     return problemas;

@@ -288,6 +288,17 @@ describe('US-AI-008: AIMetricsSection', () => {
     expect(screen.getByText(/Total: 42 interações/)).toBeTruthy();
   });
 
+  it('2.79 AC4: a cobertura segue usando a soma msgsIa + msgsPessoa', async () => {
+    atendimentoState.data = { msgsIa: 300, msgsPessoa: 120 };
+
+    await renderSection();
+
+    // 42 interações no log (thisMonth.total) contra 300 + 120 = 420 mensagens.
+    expect(screen.getByText(/registrou 42 interações/).textContent).toContain(
+      'enviou 420 mensagens no período — cobertura de ~10%'
+    );
+  });
+
   it('nao renderiza sem orgId', async () => {
     metricsState.data = null;
     metricsState.error = new Error('No organization');

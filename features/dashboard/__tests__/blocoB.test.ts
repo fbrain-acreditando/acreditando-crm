@@ -84,6 +84,9 @@ describe('avisoDeCoberturaDeDeals', () => {
         // OPERACAO de proposito: ela conta o mes em horario de SP, nao em UTC.
         expect(aviso).toContain('31/07/2026');
         expect(aviso).toContain('ausência de card');
+        // 2.79 — o aviso cita o nome que está na tela.
+        expect(aviso).toContain('"Leads (cards criados)"');
+        expect(aviso).not.toContain('Total de Leads');
     });
 
     it('cala quando o periodo esta coberto', () => {
@@ -107,17 +110,17 @@ describe('inconsistenciasDoPainel (AC10)', () => {
         ).toEqual([]);
     });
 
-    it('reprova transferidos maior que quem chegou', () => {
-        // A queixa que abriu a story foi "nao estao batendo". Esta e a forma mais
-        // provavel de voltar a nao bater: transferencia contada fora da populacao.
-        const problemas = inconsistenciasDoPainel({
-            chegaram: 100,
-            euAbordei: 10,
-            chegaramAteMim: 101,
-            semResposta: 0,
-        });
-        expect(problemas).toHaveLength(1);
-        expect(problemas[0]).toContain('transferidos');
+    it('aceita transferidas acima das conversas do lead (2.79)', () => {
+        // A consulta conta transferência em QUALQUER conversa do período, inclusive
+        // nas que a equipe começou. Reprovar isso daria alarme falso na tela.
+        expect(
+            inconsistenciasDoPainel({
+                chegaram: 100,
+                euAbordei: 10,
+                chegaramAteMim: 101,
+                semResposta: 0,
+            })
+        ).toEqual([]);
     });
 
     it('reprova sem-resposta maior que quem chegou', () => {
