@@ -39,8 +39,11 @@ export function lerItens(corpo: unknown): ItemDaApi[] | null {
       notificacao: texto(bruto.conversationNotificationType),
     });
   }
-  // A parada depende da ordem "mais nova primeiro". Se o fornecedor inverter, recusa.
-  if (itens.length > 1 && itens[0].time < itens[itens.length - 1].time) return null;
+  // A API manda cada página da mais ANTIGA para a mais nova, às vezes com uma inversão de
+  // menos de 2 s (GET de 04/12/2026). A página 1 é o bloco mais novo. Recusar a ordem parou
+  // toda a leitura em produção. Ordenamos por hora, da mais nova para a mais antiga; a rodada
+  // só usa o id e o menor horário, então a ordem não muda o resultado.
+  itens.sort((x, y) => y.time - x.time);
   return itens;
 }
 

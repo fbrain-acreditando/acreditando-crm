@@ -3,16 +3,25 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { lerItens, lerPagina } from './leitor';
 import { rodar, type Tipo } from './rodada';
+import REAL from './__fixtures__/api-pagina-real.json';
 
 const TOKEN = 'TOKEN-SECRETO';
 const T = Date.parse('2026-11-20T12:00:00.000Z');
 type Linha = Record<string, unknown>;
 
-const res = (corpo: unknown, status = 200) => new Response(JSON.stringify(corpo), { status });
+/**
+ * Lista de mensagens na ORDEM REAL da API (GET de 04/12/2026): dentro da página, da mais antiga
+ * para a mais nova. A página 1 é o bloco mais novo. Ver `__fixtures__/api-pagina-real.json`.
+ */
+const comoApi = (corpo: unknown) =>
+  Array.isArray(corpo) && corpo.every((x) => typeof (x as Linha | null)?.time === 'number')
+    ? [...corpo].sort((a, b) => (a as { time: number }).time - (b as { time: number }).time)
+    : corpo;
+const res = (corpo: unknown, status = 200) => new Response(JSON.stringify(comoApi(corpo)), { status });
 const api = (id: string, min: number, x: Linha = {}): Linha => ({
   id, time: T - min * 60_000, role: 'assistant', type: 'TEXT', metadata: {}, ...x,
 });
-/** Página cheia (50 itens), da mais nova para a mais antiga, a partir de `de` minutos atrás. */
+/** Página cheia (50 itens), a partir de `de` minutos atrás. `res` põe na ordem da API. */
 const cheia = (de: number, extras: Linha[] = []) =>
   [...Array.from({ length: 50 - extras.length }, (_, i) => api(`x${de}-${i}`, de + i * 0.01)), ...extras]
     .sort((a, b) => (b.time as number) - (a.time as number));
@@ -150,11 +159,63 @@ describe('leitura', () => {
     await rodarCom(b, f);
     expect(f).toHaveBeenCalledTimes(1);
   });
-  it('formato estranho ou ordem invertida é recusado', () => {
+  it('formato estranho é recusado', () => {
     expect(lerItens({ data: [api('a', 1), api('b', 2)] })).toHaveLength(2);
-    for (const x of [[api('b', 2), api('a', 1)], [{ id: 'a' }], [{ time: 1 }], [null], 'texto', null]) {
+    for (const x of [[{ id: 'a' }], [{ time: 1 }], [null], 'texto', null, { data: 'x' }]) {
       expect(lerItens(x)).toBeNull();
     }
+  });
+});
+
+describe('ordem real da API (defeito de 04/12/2026)', () => {
+  const horas = (l: { time: number }[] | null) => (l ?? []).map((i) => i.time);
+  const daMaisNova = (l: number[]) => l.every((t, i) => i === 0 || l[i - 1] >= t);
+
+  it('aceita a página como a API manda e devolve da mais nova para a mais antiga', () => {
+    const itens = lerItens(REAL.pagina1);
+    expect(itens).toHaveLength(REAL.pagina1.length);
+    expect(daMaisNova(horas(itens))).toBe(true);
+    expect(itens![0].id).toBe('FIXA-10');
+  });
+  it('lê todos os campos da resposta real', () => {
+    const porId = new Map(lerItens([...REAL.pagina2, ...REAL.pagina1])!.map((i) => [i.id, i]));
+    expect(porId.get('FIXA-02')).toMatchObject({ role: 'assistant', type: 'TEXT', agentId: 'AGENTE-FICTICIO', senderName: null });
+    expect(porId.get('FIXA-03')).toMatchObject({ agentId: null, senderName: 'Pessoa Inventada' });
+    expect(porId.get('FIXA-04')).toMatchObject({ role: 'system', type: 'NOTIFICATION', notificacao: 'TRANSFER_HUMAN' });
+    expect(porId.get('FIXA-01')).toMatchObject({ role: 'user', notificacao: null });
+  });
+  it('hora em texto também serve (a API manda número, mas não quebra se mudar)', () => {
+    expect(lerItens([{ id: 'a', time: '2026-11-20T12:00:00.000Z' }])).toMatchObject([{ id: 'a', time: T }]);
+  });
+  it('qualquer ordem dá o mesmo resultado', () => {
+    const certo = lerItens(REAL.pagina1)!.map((i) => i.id);
+    for (const l of [[...REAL.pagina1].reverse(), [REAL.pagina1[3], ...REAL.pagina1.filter((_, i) => i !== 3)]]) {
+      expect(lerItens(l)!.map((i) => i.id)).toEqual(certo);
+    }
+  });
+  it('lerPagina não chama a ordem real de "formato"', async () => {
+    const p = await lerPagina('T', 'CANALA-1', 1, 1000, (async () => new Response(JSON.stringify(REAL.pagina1))) as unknown as typeof fetch);
+    expect(p).toMatchObject({ tipo: 'ok' });
+  });
+  it('rotina: acha a mensagem na 1ª página real', async () => {
+    const b = banco([{ id: 'FIXA-09', min: 10 }]);
+    await rodarCom(b, buscarDe(b, () => new Response(JSON.stringify(REAL.pagina1))));
+    expect(b.gravados).toMatchObject([{ message_id: 'FIXA-09', acao: 'pronta', autor: 'ia', fonte: '4_agente' }]);
+  });
+  it('histórico: segue para a página 2 e acha a mensagem lá', async () => {
+    const b = banco([{ id: 'FIXA-03', min: 58 }], { controle: { historico_fase: 7 } });
+    // Página 1 cheia (50), para o leitor seguir; o bloco dela é mais novo que a mensagem.
+    const p1 = [...Array.from({ length: 50 - REAL.pagina1.length }, (_, i) => api(`y${i}`, 39 - i * 0.1)), ...REAL.pagina1];
+    const f = buscarDe(b, (p) => new Response(JSON.stringify(p === 1 ? comoApi(p1) : REAL.pagina2)));
+    await rodarCom(b, f, 'historico');
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(b.gravados).toMatchObject([{ message_id: 'FIXA-03', acao: 'pronta', autor: 'pessoa', fonte: '5_nome' }]);
+    expect(b.transferencias).toMatchObject([{ external_id: 'FIXA-04', tipo: 'TRANSFER_HUMAN' }]);
+  });
+  it('não achada só depois de passar dela, em qualquer ordem', async () => {
+    const b = banco([{ id: 'sumiu', min: 25 }]);
+    await rodarCom(b, buscarDe(b, () => new Response(JSON.stringify(REAL.pagina1))));
+    expect(b.gravados).toMatchObject([{ message_id: 'sumiu', fonte: '10_nao_achada' }]);
   });
 });
 
