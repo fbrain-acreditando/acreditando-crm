@@ -145,6 +145,23 @@ describe('o mesmo card', () => {
   });
 });
 
+describe('Q3 — a conversa ganha outro contato no instante do vínculo', () => {
+  it('⇒ fica o contato que chegou antes, sem card novo, e a mensagem entra', async () => {
+    const c = await conversa(K_LID, null);
+    const outro = await contato('Lead I', '+5511911113333');
+    let vezes = 0;
+    g.antes = async (t: string, op: string) => {
+      if (t !== 'messaging_conversations' || op !== 'update' || ++vezes > 1) return;
+      expect((await conv(K_LID)).contact_id).toBeNull(); // é mesmo o UPDATE do vínculo
+      await db.query('update messaging_conversations set contact_id = $2 where id = $1', [c.id, outro.id]);
+    };
+    expect((await enviar(msg({ contactPhone: T13 }))).status).toBe(200);
+    expect(vezes).toBeGreaterThan(0);
+    expect((await conv(K_LID)).contact_id).toBe(outro.id);
+    expect(await total()).toMatchObject({ conversas: 1, cards: 0, mensagens: 1 });
+  });
+});
+
 describe('a chave', () => {
   it('AC3: a pré-gravada pela 2.52 recebe o eco @lid e passa à chave dele', async () => {
     const k = await contato('Lead B', `+${T13}`);

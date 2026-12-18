@@ -125,8 +125,13 @@ const kLid = (n: string) => `${P}-${lid(n)}`;
 const kTel = (n: string) => `${P}-${tel(n)}`;
 const apelido = (n: string, status = 'resolved', phone = `+${tel(n)}`) =>
   db.query(`insert into messaging_contact_aliases(organization_id,channel_id,alias,phone,status) values('${ORG}','${CANAL}',$1,$2,$3)`, [lid(n), phone, status]);
+// Hora explícita, um segundo depois da anterior: o relógio do PGlite só tem milissegundos,
+// as mensagens empatavam em `created_at` e a fila escolhia qualquer uma como a última.
+let segundo = 0;
 const mensagem = (c: string, k: string | null, direcao = 'inbound') =>
-  db.query('insert into messaging_messages(conversation_id,external_id,direction,metadata) values($1,gen_random_uuid()::text,$2,$3)', [c, direcao, JSON.stringify(k ? { gptmaker_chat_id: k } : {})]);
+  db.query('insert into messaging_messages(conversation_id,external_id,direction,metadata,created_at) values($1,gen_random_uuid()::text,$2,$3,$4)', [
+    c, direcao, JSON.stringify(k ? { gptmaker_chat_id: k } : {}), new Date(Date.UTC(2026, 11, 1, 12, 0, ++segundo)).toISOString(),
+  ]);
 const q = async (sql: string) => (await db.exec(sql)).at(-1)?.rows ?? [];
 const foto = async () => JSON.stringify([
   await todos('select id,external_contact_id,external_contact_name,contact_id,metadata from messaging_conversations order by id'),
@@ -135,13 +140,22 @@ const foto = async () => JSON.stringify([
   await todos('select id,name,phone from contacts order by id'),
 ]);
 const saida: string[] = [];
-const rodar = (...argv: string[]) =>
+const rodarCom = (consulta: typeof q, ...argv: string[]) =>
   S.executar({
-    q,
+    q: consulta,
     args: S.lerArgs([...argv, '--dir-backup', fs.mkdtempSync(path.join(os.tmpdir(), 's283-'))]),
     log: (s: string) => saida.push(s),
     checkIgnore: () => ({ ok: true }),
   }) as Promise<Linha>;
+const rodar = (...argv: string[]) => rodarCom(q, ...argv);
+/** O `q` de sempre, mas algo muda no banco logo antes da n-ésima consulta com a marca. */
+const mudandoAntesDe = (marca: string, n: number, mudar: () => Promise<unknown>): typeof q => {
+  let vezes = 0;
+  return async (sql) => {
+    if (sql.includes(marca) && ++vezes === n) await mudar();
+    return q(sql);
+  };
+};
 const chaves = async (id: string) => {
   const r = await um('select external_contact_id k, metadata m from messaging_conversations where id = $1', [id]);
   return [r.k, r.m.gptmaker_chat_id ?? null, r.m.chave_anterior ?? null];
@@ -256,6 +270,37 @@ describe('script — ida e volta', () => {
     const c = (await um('select contact_id from deals where id = $1', [x.nomeCodigo])).contact_id;
     await renomear(c, 'Lead A');
     expect(await titulo(x.nomeCodigo)).toBe('Lead A - WhatsApp');
+  });
+});
+
+describe('script — a releitura reprova quando o banco não está como o pretendido', () => {
+  const gravar = (tabela: string, coluna: string, id: string, valor: string) =>
+    db.query(`update ${tabela} set ${coluna} = $2 where id = $1`, [id, valor]);
+  const RELEITURA = ['2.83:releitura', 1] as const;
+  const MEDICAO_FINAL = ['2.83:medicao', 2] as const;
+
+  it.each([
+    ['chave_anterior da viva', RELEITURA, 'v1', /^conversa \S+ a releitura não mostra/,
+      (id: string) => db.query(`update messaging_conversations set metadata = metadata || '{"chave_anterior":"outra"}' where id = $1`, [id])],
+    ['chave da antiga', RELEITURA, 'a1', /^conversa \S+ a releitura não mostra/, (id: string) => gravar('messaging_conversations', 'external_contact_id', id, 'mexida')],
+    ['título do card', RELEITURA, 'neutro', /^card \S+ título diferente/, (id: string) => gravar('deals', 'title', id, 'Escrito por gente')],
+    ['chave do telefone de volta', MEDICAO_FINAL, 'v3', /ainda com a chave errada$/, (id: string) => gravar('messaging_conversations', 'external_contact_id', id, kTel('50003'))],
+    ['código de volta no nome', MEDICAO_FINAL, 'a1', /ainda com código no nome$/, (id: string) => gravar('messaging_conversations', 'external_contact_name', id, kLid('50001'))],
+    ['código de volta no título', MEDICAO_FINAL, 'neutro', /ainda com código no título$/, (id: string) => gravar('deals', 'title', id, COD)],
+  ])('%s ⇒ código 3 e diz qual', async (_n, [marca, n], qual, erro, mudar) => {
+    const x = await montarPassivo();
+    const { lista } = await rodar();
+    const r = await rodarCom(mudandoAntesDe(marca, n, () => mudar(x[qual])), '--eu-autorizo', '--lista', lista);
+    expect(r.codigo).toBe(3);
+    expect(r.erros).toEqual([expect.stringMatching(erro)]);
+  });
+
+  it('na volta também', async () => {
+    const x = await montarPassivo();
+    const ida = await rodar('--eu-autorizo', '--lista', (await rodar()).lista);
+    const mudar = () => gravar('messaging_conversations', 'external_contact_id', x.v3, 'mexida');
+    const volta = await rodarCom(mudandoAntesDe(...RELEITURA, mudar), '--reverter', ida.backup, '--eu-autorizo');
+    expect(volta).toMatchObject({ codigo: 3, voltaram: 3 });
   });
 });
 
