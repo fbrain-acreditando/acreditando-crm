@@ -15,6 +15,14 @@
 export const CONTATO_SEM_NOME = 'Contato sem nome';
 
 /**
+ * O nome que a tela mostra: o primeiro que existir e não for o próprio código do
+ * WhatsApp (`<número>@lid`, gravado como nome antes da 2.56).
+ */
+export function nomeVisivel(...nomes: Array<string | null | undefined>): string {
+  return nomes.find((n) => n && !/^[0-9]+@lid$/.test(n)) || CONTATO_SEM_NOME;
+}
+
+/**
  * Marca da chave aposentada pelo script da 2.83 (`<chave>#sucedida`): a conversa
  * continua em outra e fica só para leitura.
  *

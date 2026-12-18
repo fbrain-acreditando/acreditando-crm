@@ -46,6 +46,12 @@ describe('AC4 — telefone no mesmo contato', () => {
     expect(db.escritas.map((e) => e.payload)).toEqual([{ phone: T13 }, { name: T13 }]);
   });
 
+  it('contato que se chama pelo código: o telefone vira o nome', async () => {
+    const c = contato({ name: LID });
+    expect(await completar()).toEqual({ telefone: 'gravado', nomeGravado: true });
+    expect(c).toMatchObject({ phone: T13, name: T13 });
+  });
+
   it('o nome falha (título barrado pelo banco) ⇒ o telefone fica', async () => {
     const c = contato();
     db.antesDaProxima('contacts', 'update', () => {
@@ -106,6 +112,10 @@ describe('AC2 — nome que chega depois', () => {
     ['igual ao telefone, conversa @lid', { name: T13, phone: T13 }, true, 'Lead A'],
     ['telefone com máscara, conversa @lid', { name: '+55 (11) 98765-1486', phone: T13 }, true, 'Lead A'],
     ['igual ao telefone, conversa de telefone', { name: T13, phone: T13 }, false, T13],
+    ['o próprio código, conversa @lid', { name: LID, phone: T13 }, true, 'Lead A'],
+    ['o próprio código, conversa de telefone', { name: LID, phone: T13 }, false, 'Lead A'],
+    ['código com texto em volta', { name: `Ana ${LID}`, phone: T13 }, true, `Ana ${LID}`],
+    ['código com o canal', { name: `PFX-${LID}`, phone: T13 }, true, `PFX-${LID}`],
     ['nome de gente', { name: 'Nome escrito à mão', phone: T13 }, true, 'Nome escrito à mão'],
     ['outro número no nome', { name: '+5511911112222', phone: T13 }, true, '+5511911112222'],
   ])('%s', async (_n, o, conversaLid, esperado) => {

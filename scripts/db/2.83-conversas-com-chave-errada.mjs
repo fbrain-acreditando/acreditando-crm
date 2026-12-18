@@ -14,7 +14,8 @@
 // Regras:
 //  - O <código> sai da medição e resume a lista. Se a lista mudou desde o OK do Filipe, o código muda e nada é escrito.
 //  - Um bloco `do $$ ... $$` por par: no Postgres ele é atômico, sem depender da camada HTTP.
-//  - Não move nem apaga mensagem. Não muda etapa, contato nem telefone.
+//  - Não move nem apaga mensagem. Não muda etapa nem contato. Contato cujo nome é o código conta como sem
+//    nome: o título fica neutro, e o nome é trocado pelo webhook ou por quem digitar (o trigger não aceita nome vazio).
 //  - Não imprime nome, telefone, título nem chave: só o começo dos ids e o motivo. O dado completo fica no backup.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -27,7 +28,7 @@ export const REF = 'jmjhtprnxjffaqhdzfmc';
 export const DIR_BACKUP_PADRAO = 'C:/Users/filip_mg5w2c4/grupo-acreditando/.dados-leads';
 export const SUFIXO_SUCEDIDA = '#sucedida'; // o mesmo de lib/messaging/conversa-sem-telefone.ts (o teste compara)
 export const CONTATO_SEM_NOME = 'Contato sem nome'; // idem
-export const TITULO_COM_CODIGO = /^[0-9A-Za-z]+-[0-9]+@lid - WhatsApp$/; // o mesmo formato do trigger
+export const TITULO_COM_CODIGO = /^([0-9A-Za-z]+-)?[0-9]+@lid - WhatsApp$/; // o mesmo formato do trigger
 export const MARCA_ENSAIO = '2.83 ENSAIO OK';
 export const MARCA_MUDOU = '2.83 MUDOU';
 
@@ -91,12 +92,12 @@ export function criarCliente({ token, fetchImpl = globalThis.fetch, esperar = (m
   };
 }
 
-/** Erro do Postgres sem os valores: ele pode trazer a chave (telefone). */
+/** Só a primeira linha do erro: DETAIL e CONTEXT trazem valores e o comando (nome, telefone). */
 export function erroSemDado(e) {
   const s = String(e?.message ?? e);
   const marca = s.match(/2\.83 MUDOU[^"\\\n]*/);
   if (marca) return marca[0].slice(0, 200);
-  return s.replace(/\d{6,}/g, '[número]').replace(/\(([^()]*)\)=\([^()]*\)/g, '($1)=(…)').slice(0, 200);
+  return s.split(/\\n|\r|\n|\b(?:DETAIL|CONTEXT|HINT|QUERY|WHERE|LINE \d+)\b/)[0].replace(/\d{6,}/g, '[número]').trim().slice(0, 200);
 }
 
 // ---------------------------------------------------------------------------------------------

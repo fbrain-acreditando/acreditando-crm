@@ -106,7 +106,9 @@ import { alinharChaveDaConversa, type ChaveConversaClient } from "./chave-da-con
 import {
   conversaSemChatProprio,
   lerSucessora,
+  vincularContato,
   type ConversaLidClient,
+  type VincularContatoClient,
 } from "./conversa-lid.ts";
 import { completarContato, type CompletarContatoClient } from "./completar-contato.ts";
 // Story 2.73 — a nota gravada pela API pública da IA do WhatsApp (`add-message`)
@@ -1076,7 +1078,7 @@ async function ensureConversation(
       );
     },
 
-    // Story 2.83 — os três módulos absorvem o próprio erro.
+    // Story 2.83 — estas quatro absorvem o próprio erro.
     lerSucessora: (conversationId) =>
       lerSucessora(
         supabase as unknown as ConversaLidClient,
@@ -1086,6 +1088,11 @@ async function ensureConversation(
 
     conversaSemChatProprio: (input) =>
       conversaSemChatProprio(supabase as unknown as ConversaLidClient, input, (msg) =>
+        console.log(msg)
+      ),
+
+    vincularContato: (input) =>
+      vincularContato(supabase as unknown as VincularContatoClient, input, (msg) =>
         console.log(msg)
       ),
 

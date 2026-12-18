@@ -25,7 +25,9 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 DECLARE
-  v_card uuid;
+  v_card     uuid;
+  -- Nome que e o proprio codigo ("<numero>@lid", de antes da 2.56) vale como vazio.
+  v_sem_nome boolean := coalesce(trim(OLD.name), '') = '' OR OLD.name ~ '^[0-9]+@lid$';
 BEGIN
   -- Nada mudou no nome: sai sem tocar em nada.
   IF NEW.name IS NOT DISTINCT FROM OLD.name THEN
@@ -39,11 +41,12 @@ BEGIN
       USING ERRCODE = 'check_violation';
   END IF;
 
-  -- AC4 — formato 1: "{nome} - WhatsApp"
+  -- AC4 — formato 1: "{nome} - WhatsApp". O codigo como nome fica para o laco abaixo.
   UPDATE public.deals
      SET title = NEW.name || ' - WhatsApp'
    WHERE contact_id = NEW.id
-     AND title = OLD.name || ' - WhatsApp';
+     AND title = OLD.name || ' - WhatsApp'
+     AND OLD.name !~ '^[0-9]+@lid$';
 
   -- AC4 — formato 2: "Deal - {nome}"
   UPDATE public.deals
@@ -52,19 +55,19 @@ BEGIN
      AND title = 'Deal - ' || OLD.name;
 
   -- Story 2.83 (D4) — formatos 3 e 4: o card nasceu sem nome e sem telefone. So
-  -- quando o nome antigo era vazio, e sempre pelo titulo INTEIRO:
-  --   "Contato sem nome - WhatsApp"        (texto neutro do webhook)
-  --   "<canal>-<numero>@lid - WhatsApp"    (titulo com codigo, de antes da 2.83)
+  -- quando nao havia nome antigo, e sempre pelo titulo INTEIRO:
+  --   "Contato sem nome - WhatsApp"          (texto neutro do webhook)
+  --   "[<canal>-]<numero>@lid - WhatsApp"    (titulo com codigo, de antes da 2.83)
   -- Um card por vez, cada um no seu bloco: `check_deal_duplicate` recusa qualquer
   -- UPDATE de card quando ha outro aberto na mesma etapa do mesmo contato. Aqui so
   -- esse erro e absorvido: o nome fica salvo e aquele titulo nao muda.
-  IF coalesce(trim(OLD.name), '') = '' THEN
+  IF v_sem_nome THEN
     FOR v_card IN
       SELECT d.id
         FROM public.deals d
        WHERE d.contact_id = NEW.id
          AND (d.title = 'Contato sem nome - WhatsApp'
-              OR d.title ~ '^[0-9A-Za-z]+-[0-9]+@lid - WhatsApp$')
+              OR d.title ~ '^([0-9A-Za-z]+-)?[0-9]+@lid - WhatsApp$')
     LOOP
       BEGIN
         UPDATE public.deals
@@ -132,9 +135,9 @@ BEGIN
   SELECT coalesce(array_agg(d.id) FILTER (
            WHERE d.title = v_old || ' - WhatsApp'
               OR d.title = 'Deal - ' || v_old
-              OR (coalesce(trim(v_old), '') = ''
+              OR ((coalesce(trim(v_old), '') = '' OR v_old ~ '^[0-9]+@lid$')
                   AND (d.title = 'Contato sem nome - WhatsApp'
-                       OR d.title ~ '^[0-9A-Za-z]+-[0-9]+@lid - WhatsApp$'))
+                       OR d.title ~ '^([0-9A-Za-z]+-)?[0-9]+@lid - WhatsApp$'))
          ), '{}'),
          count(*)
     INTO v_automaticos, v_total

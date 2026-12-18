@@ -9,8 +9,8 @@
  * - Telefone: só em contato sem telefone, e só se nenhum outro contato vivo tiver o
  *   número (exato ou na outra forma do 9º dígito). Existe outro ⇒ não grava, só
  *   registra: gravar deixaria dois contatos com o mesmo número.
- * - Nome: só preenche nome vazio ou, em conversa `@lid`, nome igual ao próprio
- *   telefone. Sem nome no evento, o telefone do contato vira o nome.
+ * - Nome: só preenche nome vazio, nome que é o próprio código (`<número>@lid`, de
+ *   antes da 2.56) ou, em conversa `@lid`, nome igual ao próprio telefone. Sem nome no evento, o telefone do contato vira o nome.
  * - São DOIS `UPDATE`s, o telefone primeiro: se a troca do nome falhar (ela mexe
  *   no título do card pelo trigger), o telefone fica.
  * - Os `UPDATE`s filtram pelo valor LIDO: quem editou no meio do caminho ganha.
@@ -72,6 +72,9 @@ export interface CompletarContatoOutcome {
 }
 
 const mensagemDe = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** O nome inteiro é o código do WhatsApp? Vale como vazio (o trigger usa a mesma regra). */
+const NOME_E_CODIGO = /^[0-9]+@lid$/;
 
 function ehOProprioTelefone(nome: string, telefone: string | null): boolean {
   if (!telefone || !/^\+?[\d\s().-]+$/.test(nome)) return false;
@@ -181,7 +184,9 @@ async function gravarNome(
   const nomeLido = contato.name ?? "";
   const nomeAtual = nomeLido.trim();
   const podeTrocar =
-    nomeAtual === "" || (input.conversaLid && ehOProprioTelefone(nomeAtual, telefoneDoContato));
+    nomeAtual === "" ||
+    NOME_E_CODIGO.test(nomeLido) ||
+    (input.conversaLid && ehOProprioTelefone(nomeAtual, telefoneDoContato));
   const nomeNovo = (input.nome ?? "").trim() || (input.conversaLid ? telefoneDoContato : null);
   if (!podeTrocar || !nomeNovo || nomeNovo === nomeAtual) return false;
 

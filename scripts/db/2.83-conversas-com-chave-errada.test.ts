@@ -68,11 +68,11 @@ describe('classificar', () => {
 
   it('títulos: nome do contato, neutro sem nome ou com código no nome, e o de gente fica', () => {
     const cod = `${K_LID} - WhatsApp`;
-    const r = S.classificar(medida({ cards: [card(1, cod, 'Lead A'), card(2, cod, ''), card(3, cod, LID), card(4, `ver ${cod}`, 'Lead B')] }));
+    const r = S.classificar(medida({ cards: [card(1, cod, 'Lead A'), card(2, cod, ''), card(3, cod, LID), card(4, `ver ${cod}`, 'Lead B'), card(5, `${LID} - WhatsApp`, LID), card(6, `Ana ${LID} - WhatsApp`, '')] }));
     expect(r.cards.map((c: { para: string }) => c.para)).toEqual([
-      'Lead A - WhatsApp', 'Contato sem nome - WhatsApp', 'Contato sem nome - WhatsApp',
+      'Lead A - WhatsApp', 'Contato sem nome - WhatsApp', 'Contato sem nome - WhatsApp', 'Contato sem nome - WhatsApp',
     ]);
-    expect(r.excecoes.map((e: { id: string }) => e.id)).toEqual([id(4)]);
+    expect(r.excecoes.map((e: { id: string }) => e.id)).toEqual([id(4), id(6)]);
   });
 });
 
@@ -171,6 +171,12 @@ describe('execução', () => {
   it('o erro mostrado não traz a chave', () => {
     const e = new Error(`duplicate key DETAIL: Key (channel_id, external_contact_id)=(${CANAL}, ${K_TEL}) already exists`);
     expect(S.erroSemDado(e)).not.toContain(TEL);
+  });
+
+  it.each(['\n', '\\n'])('Q4: corta DETAIL e CONTEXT, com quebra %j', (nl) => {
+    const e = new Error(`HTTP 400: {"message":"ERROR:  P0001: motivo${nl}DETAIL: x 'Lead A'${nl}CONTEXT: SQL statement \\"update deals set title = 'Lead A - WhatsApp'\\""}`);
+    expect(S.erroSemDado(e)).toContain('P0001: motivo');
+    expect(S.erroSemDado(e)).not.toMatch(/Lead|CONTEXT|DETAIL/);
   });
 });
 

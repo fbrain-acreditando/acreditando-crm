@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
 import { sanitizeUrl } from '@/lib/utils/sanitize';
 import { supabase } from '@/lib/supabase';
 import { dealsService } from '@/lib/supabase/deals';
-import { CONTATO_SEM_NOME } from '@/lib/messaging/conversa-sem-telefone';
+import { nomeVisivel } from '@/lib/messaging/conversa-sem-telefone';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { ConversationList } from './components/ConversationList';
@@ -325,7 +325,7 @@ export function MessagingPage({ initialConversationId }: MessagingPageProps = {}
               </div>
               <div className="flex-1 min-w-0">
                 <h2 className="font-semibold text-slate-900 dark:text-white truncate">
-                  {selectedConversation.contactName || selectedConversation.externalContactName || CONTATO_SEM_NOME}
+                  {nomeVisivel(selectedConversation.contactName, selectedConversation.externalContactName)}
                 </h2>
                 <div className="flex items-center gap-2">
                   <p className="text-xs text-slate-500 dark:text-slate-400">

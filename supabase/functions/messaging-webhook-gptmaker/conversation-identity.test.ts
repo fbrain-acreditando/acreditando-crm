@@ -45,6 +45,8 @@ interface Cenario {
   sucessoras?: Record<string, ConversaEncontrada>;
   /** Story 2.83 — a conversa do telefone não tem chat próprio? (padrão: sim, não tem) */
   semChatProprio?: boolean;
+  /** Story 2.83 — resultado de ligar o contato (padrão: ligou). */
+  vinculou?: boolean;
 }
 
 function montar(c: Cenario = {}) {
@@ -53,6 +55,7 @@ function montar(c: Cenario = {}) {
   const marcacoes: Array<Record<string, unknown>> = [];
   const completados: Array<Record<string, unknown>> = [];
   const conferidas: Array<Record<string, unknown>> = [];
+  const vinculos: Array<Record<string, unknown>> = [];
   const conversasCriadas: Array<Record<string, unknown>> = [];
   const cardsPedidos: Array<Record<string, unknown>> = [];
   const alinhamentos: Array<{ conversationId: string; chaveNova: string; chaveAnterior: string }> = [];
@@ -135,6 +138,12 @@ function montar(c: Cenario = {}) {
       return c.semChatProprio ?? true;
     },
 
+    async vincularContato(input) {
+      registrar('vincularContato');
+      vinculos.push(input);
+      return c.vinculou ?? true;
+    },
+
     async completarContato(input) {
       registrar('completarContato');
       completados.push(input);
@@ -147,6 +156,7 @@ function montar(c: Cenario = {}) {
     marcacoes,
     completados,
     conferidas,
+    vinculos,
     conversasCriadas,
     cardsPedidos,
     conversas,
@@ -898,6 +908,9 @@ function portasDeSequencia(banco: ReturnType<typeof bancoFake>, logs: string[]) 
       return false;
     },
     async completarContato() {},
+    async vincularContato() {
+      return false;
+    },
   };
   return { ports, criadas };
 }
@@ -1203,18 +1216,56 @@ describe('2.83 AC4 e AC2 — conversa existente completa o próprio contato', ()
     ]);
   });
 
-  it('nada a completar ou conversa sem contato ⇒ não chama a porta', async () => {
+  it('nada a completar ⇒ não chama a porta', async () => {
     const semDado = montar({ conversas });
     await garantirIdentidadeDaConversa(semDado.ports, EVENTO_LID);
     expect(semDado.completados).toEqual([]);
-
-    const semContato = montar({
-      conversas: { [CHAT_LID]: { conversationId: 'conv-lid', contactId: null } },
-      alias: { phone: TELEFONE, status: 'resolved' },
-    });
-    await garantirIdentidadeDaConversa(semContato.ports, EVENTO_LID);
-    expect(semContato.completados).toEqual([]);
   });
+});
+
+describe('2.83 Q3 — conversa @lid que existia sem contato', () => {
+  const conversas = { [CHAT_LID]: { conversationId: 'conv-lid', contactId: null } };
+  const alias = { phone: TELEFONE, status: 'resolved' as const };
+
+  it('telefone chega ⇒ contato e card pelo caminho normal, na mesma conversa', async () => {
+    const cen = montar({ conversas, alias });
+
+    const r = await garantirIdentidadeDaConversa(cen.ports, { ...EVENTO_LID, contactName: 'Lead A' });
+
+    expect(r).toMatchObject({ conversationId: 'conv-lid', contactId: 'contato-1', dealId: 'deal-1' });
+    expect(cen.chamadas).toContain(`contato:phone=${TELEFONE}`);
+    expect(cen.vinculos).toEqual([{ conversationId: 'conv-lid', contactId: 'contato-1' }]);
+    expect(cen.cardsPedidos).toEqual([
+      expect.objectContaining({ contactId: 'contato-1', conversationId: 'conv-lid', titulo: 'Lead A' }),
+    ]);
+    expect(cen.conversasCriadas).toEqual([]);
+  });
+
+  it.each([
+    ['outra entrega ligou antes', { vinculou: false }],
+    ['o contato não foi resolvido', { contato: null }],
+  ])('%s ⇒ nenhum card, e a conversa segue', async (_n, o) => {
+    const cen = montar({ conversas, alias, ...o });
+    const r = await garantirIdentidadeDaConversa(cen.ports, EVENTO_LID);
+    expect(r).toMatchObject({ conversationId: 'conv-lid', contactId: null, dealId: null });
+    expect(cen.cardsPedidos).toEqual([]);
+  });
+
+  it('sem telefone confiável ⇒ continua sem contato, mesmo com nome', async () => {
+    const cen = montar({ conversas, alias: { phone: TELEFONE, status: 'ambiguous' } });
+    await garantirIdentidadeDaConversa(cen.ports, { ...EVENTO_LID, contactName: 'Lead A' });
+    expect(cen.chamadas).toEqual(['resolverAlias', 'acharConversa']);
+  });
+
+  it.each(['resolverContato', 'vincularContato', 'regraDeEntrada', 'garantirCard'] as const)(
+    '`%s` explodindo ⇒ a mensagem entra na conversa',
+    async (explode) => {
+      const cen = montar({ conversas, alias, explode });
+      const r = await garantirIdentidadeDaConversa(cen.ports, EVENTO_LID);
+      expect(cen.chamadas).toContain(explode);
+      expect(r.conversationId).toBe('conv-lid');
+    }
+  );
 });
 
 describe('2.83 AC3 e AC6 — conversa do telefone com chat próprio não é tocada', () => {
