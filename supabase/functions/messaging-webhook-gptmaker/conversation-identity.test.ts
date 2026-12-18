@@ -19,7 +19,7 @@ import {
   type ConversaEncontrada,
 } from './conversation-identity';
 import { MOTIVO_AMBIGUO, MOTIVO_SEM_TELEFONE, type AliasStatus } from './alias-map';
-import { resolveContactId, type ContactResolverClient } from './contact';
+import { CONTATO_SEM_NOME, resolveContactId, type ContactResolverClient } from './contact';
 import { encontrarCardAberto, type DealGuardClient } from './deal-guard';
 
 const LID = '150439953756312@lid';
@@ -41,13 +41,18 @@ interface Cenario {
   explodeNaChave?: string[];
   /** Story 2.63 — resultado do alinhamento da chave (padrão: "alinhada"). */
   alinhamento?: 'alinhada' | 'ocupada' | 'nada-a-fazer' | 'falhou';
+  /** Story 2.83 — `sucedida_por` gravado: id da antiga ⇒ sucessora. */
+  sucessoras?: Record<string, ConversaEncontrada>;
+  /** Story 2.83 — a conversa do telefone não tem chat próprio? (padrão: sim, não tem) */
+  semChatProprio?: boolean;
 }
 
 function montar(c: Cenario = {}) {
   const chamadas: string[] = [];
   const conversas: Record<string, ConversaEncontrada> = { ...(c.conversas ?? {}) };
   const marcacoes: Array<Record<string, unknown>> = [];
-  const sucessoes: Array<[string, string]> = [];
+  const completados: Array<Record<string, unknown>> = [];
+  const conferidas: Array<Record<string, unknown>> = [];
   const conversasCriadas: Array<Record<string, unknown>> = [];
   const cardsPedidos: Array<Record<string, unknown>> = [];
   const alinhamentos: Array<{ conversationId: string; chaveNova: string; chaveAnterior: string }> = [];
@@ -119,9 +124,20 @@ function montar(c: Cenario = {}) {
       marcacoes.push(input as unknown as Record<string, unknown>);
     },
 
-    async marcarSucessao(antiga, nova) {
-      registrar('marcarSucessao');
-      sucessoes.push([antiga, nova]);
+    async lerSucessora(conversationId) {
+      registrar('lerSucessora');
+      return c.sucessoras?.[conversationId] ?? null;
+    },
+
+    async conversaSemChatProprio(input) {
+      registrar('conversaSemChatProprio');
+      conferidas.push(input);
+      return c.semChatProprio ?? true;
+    },
+
+    async completarContato(input) {
+      registrar('completarContato');
+      completados.push(input);
     },
   };
 
@@ -129,7 +145,8 @@ function montar(c: Cenario = {}) {
     ports,
     chamadas,
     marcacoes,
-    sucessoes,
+    completados,
+    conferidas,
     conversasCriadas,
     cardsPedidos,
     conversas,
@@ -156,25 +173,30 @@ const EVENTO_TELEFONE = {
 // AC2 — a ordem importa
 // =============================================================================
 
-describe('AC2 — resolve o alias ANTES de procurar conversa', () => {
-  it('alias conhecido: procura a conversa pelo TELEFONE, não pelo lid', async () => {
-    const { ports, chamadas, conversas } = montar({
+// 📌 Reescrito pela story 2.83 (D1). A 2.56 exigia que a conversa fosse procurada e
+// criada pela chave do TELEFONE. Essa chave não existe no fornecedor (0 de 261) e o
+// envio por ela falha (4 de 4). Vale a chave que o evento trouxe; o telefone do
+// apelido serve para achar o contato.
+describe('AC2 (2.83) — a chave é a do evento; o telefone do apelido acha o contato', () => {
+  it('procura primeiro pela chave do evento e só depois pela do telefone', async () => {
+    const cen = montar({
       alias: { phone: TELEFONE, status: 'resolved' },
       conversas: { [CHAT_TEL]: { conversationId: 'conv-telefone', contactId: 'contato-1' } },
     });
 
-    const r = await garantirIdentidadeDaConversa(ports, EVENTO_LID);
+    const r = await garantirIdentidadeDaConversa(cen.ports, EVENTO_LID);
 
     expect(r.conversationId).toBe('conv-telefone');
-    expect(r.chatIdUsado).toBe(CHAT_TEL);
+    expect(r.chatIdUsado).toBe(CHAT_LID);
     expect(r.aliasResolvido).toBe(true);
     expect(r.reusouConversa).toBe(true);
-    // 🔴 A ordem: alias primeiro. Se inverter, o webhook procura pelo lid e
-    // cria a conversa duplicada de novo — o defeito que a story corrige.
-    expect(chamadas[0]).toBe('resolverAlias');
-    expect(chamadas[1]).toBe('acharConversa');
-    // Nada criado.
-    expect(conversas[CHAT_LID]).toBeUndefined();
+    expect(cen.chamadas[0]).toBe('resolverAlias');
+    expect(cen.chavesProcuradas).toEqual([CHAT_LID, CHAT_TEL]);
+    // A conversa passou à chave que funciona no fornecedor.
+    expect(cen.alinhamentos).toEqual([
+      { conversationId: 'conv-telefone', chaveNova: CHAT_LID, chaveAnterior: CHAT_TEL },
+    ]);
+    expect(cen.conversas[CHAT_LID]?.conversationId).toBe('conv-telefone');
   });
 
   it('alias conhecido: nenhum contato novo e nenhum card novo (AC7 item 6)', async () => {
@@ -190,7 +212,7 @@ describe('AC2 — resolve o alias ANTES de procurar conversa', () => {
     expect(chamadas).not.toContain('criarConversa');
   });
 
-  it('alias conhecido SEM conversa: cria UMA, chaveada pelo telefone', async () => {
+  it('alias conhecido SEM conversa: cria UMA, com a chave do evento, no contato do telefone', async () => {
     const { ports, conversasCriadas, chamadas } = montar({
       alias: { phone: TELEFONE, status: 'resolved' },
     });
@@ -198,7 +220,7 @@ describe('AC2 — resolve o alias ANTES de procurar conversa', () => {
     const r = await garantirIdentidadeDaConversa(ports, EVENTO_LID);
 
     expect(conversasCriadas).toHaveLength(1);
-    expect(conversasCriadas[0].chatId).toBe(CHAT_TEL);
+    expect(conversasCriadas[0]).toMatchObject({ chatId: CHAT_LID, phone: TELEFONE, lid: LID });
     // O contato é resolvido com o telefone do alias, não com `null`.
     expect(chamadas).toContain(`contato:phone=${TELEFONE}`);
     expect(r.identidadeNaoConfirmada).toBe(false);
@@ -287,52 +309,68 @@ describe('AC4 / D2 = B — o que não resolve nasce MARCADO', () => {
 });
 
 // =============================================================================
-// MÉDIA-2 — a conversa antiga não emudece sem ponteiro
+// MÉDIA-2 (reescrita pela 2.83) — o ponteiro `sucedida_por` só é LIDO
 // =============================================================================
+// A 2.56 exigia criar o ponteiro porque a conversa `@lid` emudecia quando a chave
+// mudava. A chave não muda mais, então ninguém emudece e nada é criado. O ponteiro
+// antigo continua valendo até o script da 2.83 corrigir as chaves (AC10).
 
-describe('MÉDIA-2 — `sucedida_por` na conversa antiga do lid', () => {
-  it('o caso comum (93 de 94): nasce conversa nova e a antiga ganha o ponteiro', async () => {
-    const { ports, sucessoes } = montar({
-      alias: { phone: TELEFONE, status: 'resolved' },
-      conversas: { [CHAT_LID]: { conversationId: 'conv-antiga', contactId: 'contato-1' } },
-    });
+describe('AC10 (2.83) — transição: segue o ponteiro que já existe', () => {
+  const comPonteiro = {
+    conversas: { [CHAT_LID]: { conversationId: 'conv-antiga', contactId: 'contato-lid' } },
+    sucessoras: { 'conv-antiga': { conversationId: 'conv-viva', contactId: 'contato-tel' } },
+  };
 
-    const r = await garantirIdentidadeDaConversa(ports, EVENTO_LID);
+  it('apelido resolved ⇒ a mensagem entra na sucessora', async () => {
+    const cen = montar({ ...comPonteiro, alias: { phone: TELEFONE, status: 'resolved' } });
 
-    expect(r.conversationId).toBe('conv-nova-1');
-    expect(sucessoes).toEqual([['conv-antiga', 'conv-nova-1']]);
+    const r = await garantirIdentidadeDaConversa(cen.ports, EVENTO_LID);
+
+    expect(r).toMatchObject({ conversationId: 'conv-viva', contactId: 'contato-tel', reusouConversa: true });
+    expect(cen.conversasCriadas).toEqual([]);
+    expect(cen.alinhamentos).toEqual([]);
+    expect(cen.completados).toEqual([
+      { contactId: 'contato-tel', telefone: TELEFONE, nome: null, conversaLid: true },
+    ]);
   });
 
-  it('quando existe gêmea por telefone, o ponteiro aponta para ela', async () => {
-    const { ports, sucessoes } = montar({
+  it.each([
+    ['ambíguo', 'ambiguous' as const],
+    ['sem telefone', 'unresolved' as const],
+    ['nunca visto', null],
+  ])('apelido %s ⇒ fica na própria conversa e nem lê o ponteiro', async (_n, status) => {
+    const cen = montar({ ...comPonteiro, alias: { phone: null, status } });
+
+    const r = await garantirIdentidadeDaConversa(cen.ports, EVENTO_LID);
+
+    expect(r.conversationId).toBe('conv-antiga');
+    expect(cen.chamadas).not.toContain('lerSucessora');
+  });
+
+  it('sucessora inexistente ou não lida (null) ⇒ usa a achada', async () => {
+    const cen = montar({
+      conversas: comPonteiro.conversas,
+      alias: { phone: TELEFONE, status: 'resolved' },
+    });
+
+    const r = await garantirIdentidadeDaConversa(cen.ports, EVENTO_LID);
+
+    expect(r.conversationId).toBe('conv-antiga');
+  });
+
+  it('depois do script: a viva tem a chave do evento e é achada direto', async () => {
+    const cen = montar({
       alias: { phone: TELEFONE, status: 'resolved' },
       conversas: {
-        [CHAT_LID]: { conversationId: 'conv-antiga', contactId: 'contato-1' },
-        [CHAT_TEL]: { conversationId: 'conv-telefone', contactId: 'contato-1' },
+        [CHAT_LID]: { conversationId: 'conv-viva', contactId: 'contato-tel' },
+        [`${CHAT_LID}#sucedida`]: { conversationId: 'conv-antiga', contactId: 'contato-lid' },
       },
     });
 
-    await garantirIdentidadeDaConversa(ports, EVENTO_LID);
+    const r = await garantirIdentidadeDaConversa(cen.ports, EVENTO_LID);
 
-    expect(sucessoes).toEqual([['conv-antiga', 'conv-telefone']]);
-  });
-
-  it('sem conversa antiga do lid, não inventa ponteiro', async () => {
-    const { ports, sucessoes } = montar({ alias: { phone: TELEFONE, status: 'resolved' } });
-
-    await garantirIdentidadeDaConversa(ports, EVENTO_LID);
-
-    expect(sucessoes).toEqual([]);
-  });
-
-  it('alias NÃO resolvido não gera ponteiro — a chave nem mudou', async () => {
-    const { ports, sucessoes } = montar({
-      conversas: { [CHAT_LID]: { conversationId: 'conv-antiga', contactId: 'contato-1' } },
-    });
-
-    await garantirIdentidadeDaConversa(ports, EVENTO_LID);
-
-    expect(sucessoes).toEqual([]);
+    expect(r.conversationId).toBe('conv-viva');
+    expect(cen.chavesProcuradas).toEqual([CHAT_LID]);
   });
 });
 
@@ -349,7 +387,10 @@ describe('AC5 — a decisão NUNCA lança', () => {
     'regraDeEntrada',
     'garantirCard',
     'marcarIdentidade',
-    'marcarSucessao',
+    'lerSucessora',
+    'conversaSemChatProprio',
+    'alinharChave',
+    'completarContato',
   ];
 
   for (const porta of portas) {
@@ -384,7 +425,6 @@ describe('AC5 — a decisão NUNCA lança', () => {
     'regraDeEntrada',
     'garantirCard',
     'marcarIdentidade',
-    'marcarSucessao',
   ];
 
   for (const porta of portasAcessorias) {
@@ -401,20 +441,38 @@ describe('AC5 — a decisão NUNCA lança', () => {
     });
   }
 
-  it('`marcarSucessao` explodindo preserva a conversa REUSADA por telefone', async () => {
-    const { ports } = montar({
-      explode: 'marcarSucessao',
-      alias: { phone: TELEFONE, status: 'resolved' },
-      conversas: {
-        [CHAT_LID]: { conversationId: 'conv-antiga', contactId: 'contato-1' },
-        [CHAT_TEL]: { conversationId: 'conv-telefone', contactId: 'contato-1' },
-      },
-    });
+  // Story 2.83, AC8 — as portas novas, uma a uma, com a conversa em que a mensagem
+  // tem de entrar. (Substitui o teste de `marcarSucessao`, porta que deixou de existir.)
+  it.each([
+    ['lerSucessora', { [CHAT_LID]: 'conv-lid' }, 'conv-lid'],
+    ['completarContato', { [CHAT_LID]: 'conv-lid' }, 'conv-lid'],
+    ['alinharChave', { [CHAT_TEL]: 'conv-tel' }, 'conv-tel'],
+    // Não deu para conferir ⇒ não aproveita e cria a conversa do evento.
+    ['conversaSemChatProprio', { [CHAT_TEL]: 'conv-tel' }, 'conv-nova-1'],
+  ] as Array<[keyof ConversationPorts, Record<string, string>, string]>)(
+    '2.83 AC8: `%s` explodindo não perde a mensagem',
+    async (porta, existentes, esperada) => {
+      const cen = montar({
+        explode: porta,
+        alias: { phone: TELEFONE, status: 'resolved' },
+        conversas: Object.fromEntries(
+          Object.entries(existentes).map(([k, id]) => [k, { conversationId: id, contactId: 'contato-1' }])
+        ),
+      });
 
-    const r = await garantirIdentidadeDaConversa(ports, EVENTO_LID);
+      const r = await garantirIdentidadeDaConversa(cen.ports, EVENTO_LID);
 
-    expect(r.conversationId).toBe('conv-telefone');
-    expect(r.reusouConversa).toBe(true);
+      expect(cen.chamadas).toContain(porta);
+      expect(r.conversationId).toBe(esperada);
+    }
+  );
+
+  it('2.83 AC8: `resolverAlias` explodindo segue como não resolvido', async () => {
+    const cen = montar({ explode: 'resolverAlias' });
+
+    const r = await garantirIdentidadeDaConversa(cen.ports, EVENTO_LID);
+
+    expect(r).toMatchObject({ conversationId: 'conv-nova-1', aliasResolvido: false, identidadeNaoConfirmada: true });
   });
 
   it('`garantirCard` explodindo preserva também a marcação de identidade', async () => {
@@ -534,7 +592,9 @@ describe('2.63 AC2 — conversa: exata primeiro, variante depois', () => {
     expect(cen.alinhamentos).toHaveLength(0);
   });
 
-  it('@lid resolvido para telefone de 12, conversa de 13 ⇒ reusa a de 13', async () => {
+  // 📌 Reescrito pela 2.83 (D1): a 2.63 exigia `chaveNova` = chave do TELEFONE de 12
+  // dígitos. O fornecedor usa a `@lid`, então é ela que a conversa recebe.
+  it('@lid resolvido para telefone de 12, conversa de 13 ⇒ reusa a de 13 e passa à chave @lid', async () => {
     const cen = montar({
       alias: { phone: T12, status: 'resolved' },
       conversas: { [CHAVE13]: { conversationId: 'conv-13', contactId: 'contato-lp' } },
@@ -545,11 +605,11 @@ describe('2.63 AC2 — conversa: exata primeiro, variante depois', () => {
     expect(r.conversationId).toBe('conv-13');
     expect(r.aliasResolvido).toBe(true);
     expect(r.casouPelaVariante).toBe(true);
-    // A chave nova é a de telefone derivada do lid (a que o fornecedor usa).
-    expect(cen.alinhamentos).toEqual([{ conversationId: 'conv-13', chaveNova: CHAVE12, chaveAnterior: CHAVE13 }]);
-    // R1: a busca da conversa ANTIGA do lid (apontarConversaAntiga) é exata —
-    // nenhuma variante derivada do rabo do chatId de lid.
-    expect(cen.chavesProcuradas).toEqual([CHAVE12, CHAVE13, CHAVE_LID_9]);
+    expect(cen.alinhamentos).toEqual([
+      { conversationId: 'conv-13', chaveNova: CHAVE_LID_9, chaveAnterior: CHAVE13 },
+    ]);
+    expect(cen.conferidas).toEqual([{ conversationId: 'conv-13', chaveTelefone: CHAVE13, lid: LID_9 }]);
+    expect(cen.chavesProcuradas).toEqual([CHAVE_LID_9, CHAVE12, CHAVE13]);
   });
 });
 
@@ -831,7 +891,13 @@ function portasDeSequencia(banco: ReturnType<typeof bancoFake>, logs: string[]) 
       return id;
     },
     async marcarIdentidade() {},
-    async marcarSucessao() {},
+    async lerSucessora() {
+      return null;
+    },
+    async conversaSemChatProprio() {
+      return false;
+    },
+    async completarContato() {},
   };
   return { ports, criadas };
 }
@@ -979,7 +1045,7 @@ describe('2.73 AC2 — chave public-api-… nunca cria contato, conversa, card n
       expect(m.conversasCriadas).toEqual([]);
       expect(m.cardsPedidos).toEqual([]);
       expect(m.marcacoes).toEqual([]);
-      expect(m.sucessoes).toEqual([]);
+      expect(m.completados).toEqual([]);
       expect(m.chavesProcuradas).toEqual([]);
 
       expect(r.ignoradoPorChavePublicApi).toBe(true);
@@ -1082,5 +1148,156 @@ describe('2.73 AC5 — o fluxo normal não muda', () => {
     expect(r.conversationId).toBe('conv-13');
     expect(r.casouPelaVariante).toBe(true);
     expect(m.chavesProcuradas).toEqual([chave12, chave13]);
+  });
+});
+
+// =============================================================================
+// Story 2.83 — telefone no mesmo card, título e chave
+// =============================================================================
+
+describe('2.83 AC1 — título sem código', () => {
+  it('sem nome e sem telefone ⇒ texto neutro no card e nada que pareça nome na conversa', async () => {
+    const cen = montar();
+
+    await garantirIdentidadeDaConversa(cen.ports, EVENTO_LID);
+
+    expect(cen.cardsPedidos[0].titulo).toBe(CONTATO_SEM_NOME);
+    expect(cen.conversasCriadas[0]).toMatchObject({ chatId: CHAT_LID, nome: null, phone: null });
+  });
+
+  it('com telefone do apelido ⇒ o telefone; com nome ⇒ o nome', async () => {
+    const tel = montar({ alias: { phone: TELEFONE, status: 'resolved' } });
+    await garantirIdentidadeDaConversa(tel.ports, EVENTO_LID);
+    expect(tel.cardsPedidos[0].titulo).toBe(TELEFONE);
+
+    const nome = montar();
+    await garantirIdentidadeDaConversa(nome.ports, { ...EVENTO_LID, contactName: 'Lead A' });
+    expect(nome.cardsPedidos[0].titulo).toBe('Lead A');
+  });
+});
+
+describe('2.83 AC4 e AC2 — conversa existente completa o próprio contato', () => {
+  const conversas = { [CHAT_LID]: { conversationId: 'conv-lid', contactId: 'contato-lid' } };
+
+  it('telefone novo ⇒ mesmos ids, nada criado', async () => {
+    const cen = montar({ conversas, alias: { phone: TELEFONE, status: 'resolved' } });
+
+    const r = await garantirIdentidadeDaConversa(cen.ports, { ...EVENTO_LID, contactPhone: TELEFONE });
+
+    expect(r).toMatchObject({ conversationId: 'conv-lid', contactId: 'contato-lid', dealId: null });
+    expect(cen.completados).toEqual([
+      { contactId: 'contato-lid', telefone: TELEFONE, nome: null, conversaLid: true },
+    ]);
+    for (const p of ['resolverContato', 'criarConversa', 'garantirCard', 'alinharChave']) {
+      expect(cen.chamadas).not.toContain(p);
+    }
+  });
+
+  it('nome que chega depois também vai, inclusive em conversa com chave de telefone', async () => {
+    const cen = montar({ conversas: { [CHAT_TEL]: { conversationId: 'conv-tel', contactId: 'c' } } });
+
+    await garantirIdentidadeDaConversa(cen.ports, EVENTO_TELEFONE);
+
+    expect(cen.completados).toEqual([
+      { contactId: 'c', telefone: null, nome: EVENTO_TELEFONE.contactName, conversaLid: false },
+    ]);
+  });
+
+  it('nada a completar ou conversa sem contato ⇒ não chama a porta', async () => {
+    const semDado = montar({ conversas });
+    await garantirIdentidadeDaConversa(semDado.ports, EVENTO_LID);
+    expect(semDado.completados).toEqual([]);
+
+    const semContato = montar({
+      conversas: { [CHAT_LID]: { conversationId: 'conv-lid', contactId: null } },
+      alias: { phone: TELEFONE, status: 'resolved' },
+    });
+    await garantirIdentidadeDaConversa(semContato.ports, EVENTO_LID);
+    expect(semContato.completados).toEqual([]);
+  });
+});
+
+describe('2.83 AC3 e AC6 — conversa do telefone com chat próprio não é tocada', () => {
+  it('cria a conversa @lid no contato do telefone', async () => {
+    const cen = montar({
+      alias: { phone: TELEFONE, status: 'resolved' },
+      semChatProprio: false,
+      conversas: { [CHAT_TEL]: { conversationId: 'conv-tel', contactId: 'contato-1' } },
+    });
+
+    const r = await garantirIdentidadeDaConversa(cen.ports, EVENTO_LID);
+
+    expect(r).toMatchObject({ conversationId: 'conv-nova-1', contactId: 'contato-1', dealId: 'deal-1' });
+    expect(cen.alinhamentos).toEqual([]);
+    expect(cen.conversas[CHAT_TEL].conversationId).toBe('conv-tel');
+    expect(cen.conversasCriadas[0].chatId).toBe(CHAT_LID);
+  });
+
+  it('chave @lid ocupada por outra entrega ⇒ usa a conversa que ficou com ela', async () => {
+    const cen = montar({
+      alias: { phone: TELEFONE, status: 'resolved' },
+      alinhamento: 'ocupada',
+      conversas: { [CHAT_TEL]: { conversationId: 'conv-tel', contactId: 'contato-1' } },
+    });
+    const alinhar = cen.ports.alinharChave;
+    cen.ports.alinharChave = async (i) => {
+      cen.conversas[CHAT_LID] = { conversationId: 'conv-da-outra', contactId: 'contato-1' };
+      return alinhar(i);
+    };
+
+    const r = await garantirIdentidadeDaConversa(cen.ports, EVENTO_LID);
+
+    expect(r.conversationId).toBe('conv-da-outra');
+  });
+});
+
+describe('2.83 AC7 — só `resolved` dá telefone', () => {
+  it.each(['ambiguous', 'unresolved'] as const)(
+    'apelido %s, mesmo com telefone na linha e no evento ⇒ nenhum telefone, nenhuma troca de chave',
+    async (status) => {
+      const cen = montar({
+        alias: { phone: TELEFONE, status },
+        conversas: { [CHAT_TEL]: { conversationId: 'conv-tel', contactId: 'c' } },
+      });
+
+      await garantirIdentidadeDaConversa(cen.ports, { ...EVENTO_LID, contactPhone: TELEFONE });
+
+      expect(cen.chamadas).toContain('contato:phone=null');
+      expect(cen.conversasCriadas[0]).toMatchObject({ chatId: CHAT_LID, phone: null });
+      expect(cen.chavesProcuradas).toEqual([CHAT_LID]);
+      expect(cen.alinhamentos).toEqual([]);
+    }
+  );
+});
+
+describe('2.83 AC9 — repetição e simultaneidade', () => {
+  it('o mesmo evento duas vezes ⇒ uma conversa e um card', async () => {
+    const cen = montar({ alias: { phone: TELEFONE, status: 'resolved' } });
+
+    const a = await garantirIdentidadeDaConversa(cen.ports, EVENTO_LID);
+    const b = await garantirIdentidadeDaConversa(cen.ports, EVENTO_LID);
+
+    expect(b.conversationId).toBe(a.conversationId);
+    expect(cen.conversasCriadas).toHaveLength(1);
+    expect(cen.cardsPedidos).toHaveLength(1);
+  });
+
+  it('dois eventos ao mesmo tempo ⇒ a perdedora usa a conversa da vencedora e não cria card', async () => {
+    const cen = montar();
+    // A chave única do banco: o segundo INSERT da mesma chave perde.
+    const criar = cen.ports.criarConversa;
+    cen.ports.criarConversa = async (i) => {
+      if (cen.conversas[i.chatId]) return { corrida: true as const };
+      return criar(i);
+    };
+
+    const [a, b] = await Promise.all([
+      garantirIdentidadeDaConversa(cen.ports, EVENTO_LID),
+      garantirIdentidadeDaConversa(cen.ports, EVENTO_LID),
+    ]);
+
+    expect(a.conversationId).toBe('conv-nova-1');
+    expect(b.conversationId).toBe('conv-nova-1');
+    expect(cen.cardsPedidos).toHaveLength(1);
   });
 });

@@ -7,6 +7,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { getChannelRouter, transformMessage } from '@/lib/messaging';
 import type { MessageContent, DbMessagingMessage } from '@/lib/messaging';
+import {
+  CODIGO_CONVERSA_SUCEDIDA,
+  TEXTO_CONVERSA_SUCEDIDA,
+  ehConversaAposentada,
+} from '@/lib/messaging/conversa-sem-telefone';
 
 export async function POST(
   _request: NextRequest,
@@ -90,6 +95,14 @@ export async function POST(
 
     if (!profile || profile.organization_id !== conversation.channel.organization_id) {
       return NextResponse.json({ message: 'Forbidden' }, { status: 403 });
+    }
+
+    // Story 2.83 (D5) — conversa aposentada é só leitura: a mensagem fica como está.
+    if (ehConversaAposentada(conversation.external_contact_id)) {
+      return NextResponse.json(
+        { code: CODIGO_CONVERSA_SUCEDIDA, message: TEXTO_CONVERSA_SUCEDIDA },
+        { status: 409 }
+      );
     }
 
     // Atomic reset to queued (only if still failed — prevents race condition)

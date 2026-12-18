@@ -89,6 +89,19 @@ Re-mede e compara com a lista de 07/10 antes de qualquer escrita; uma transaçã
 par; read-back de valor depois de cada par; backup em `grupo-acreditando\.dados-leads\2.62-<data>\`
 com cópia do script ao lado. Testes offline: `npx vitest run scripts/db/2.62-juntar-cards-do-mesmo-lead.test.ts`.
 
+### `2.83-conversas-com-chave-errada.mjs` — devolve a chave `@lid` e tira o código dos títulos (story 2.83)
+
+```powershell
+node scripts/db/2.83-conversas-com-chave-errada.mjs                                  # só mede e mostra a lista
+node scripts/db/2.83-conversas-com-chave-errada.mjs --ensaio                         # blocos abortados pelo Postgres
+node scripts/db/2.83-conversas-com-chave-errada.mjs --eu-autorizo --lista <código>   # escreve
+node scripts/db/2.83-conversas-com-chave-errada.mjs --reverter <backup.json> [--ensaio | --eu-autorizo]
+```
+
+⚠️ Só **depois** da Edge Function nova no ar; a volta é **antes** de devolver a antiga. O `<código>` sai da
+medição e resume a lista aprovada: se ela mudou, nada é escrito. Um bloco por par, backup em
+`grupo-acreditando\.dados-leads\2.83-<data>\`.
+
 ---
 
 ## O que é histórico — leia, **não rode**

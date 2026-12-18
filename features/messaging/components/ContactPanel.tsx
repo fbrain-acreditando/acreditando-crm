@@ -24,6 +24,7 @@ import { ptBR } from 'date-fns/locale';
 import { cn } from '@/lib/utils';
 import { sanitizeUrl } from '@/lib/utils/sanitize';
 import type { ConversationView } from '@/lib/messaging/types';
+import { CONTATO_SEM_NOME } from '@/lib/messaging/conversa-sem-telefone';
 import { ChannelIndicator } from './ChannelIndicator';
 import { WindowExpiryBadge } from './WindowExpiryBadge';
 import { ContactPanelSkeleton } from './skeletons/ContactPanelSkeleton';
@@ -160,7 +161,7 @@ export const ContactPanel = memo(function ContactPanel({
     priority,
   } = conversation;
 
-  const displayName = contactName || externalContactName || 'Contato desconhecido';
+  const displayName = contactName || externalContactName || CONTATO_SEM_NOME;
   const hasLinkedContact = !!contactId;
 
   return (
