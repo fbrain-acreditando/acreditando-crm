@@ -47,6 +47,7 @@ import {
   SUFIXO_SUCEDIDA,
   TEXTO_CONVERSA_SUCEDIDA,
   ehConversaAposentada,
+  nomeVisivel,
 } from '@/lib/messaging/conversa-sem-telefone';
 import { CONTATO_SEM_NOME as DA_EDGE } from '../supabase/functions/messaging-webhook-gptmaker/contact';
 
@@ -143,6 +144,13 @@ describe('textos e chave', () => {
     expect(ehConversaAposentada(LID)).toBe(false);
     expect(ehConversaAposentada('PFX-#sucedida-5511900000000')).toBe(false);
     expect(ehConversaAposentada(null)).toBe(false);
+  });
+
+  it('a tela nunca mostra o código como nome', () => {
+    expect(nomeVisivel('150439900001486@lid', 'Lead A')).toBe('Lead A');
+    expect(nomeVisivel('150439900001486@lid', null)).toBe(CONTATO_SEM_NOME);
+    expect(nomeVisivel('', undefined)).toBe(CONTATO_SEM_NOME);
+    expect(nomeVisivel('Ana 1504@lid', 'x')).toBe('Ana 1504@lid');
   });
 
   it('o texto neutro é o mesmo na Edge, no app e nas duas funções do banco', () => {

@@ -36,7 +36,8 @@
  * 6. Lid que não resolveu ⇒ marca identidade não confirmada (2.56, D2 = B).
  *
  * Conversa que já existia recebe o telefone e o nome que faltavam no contato
- * (`completarContato`).
+ * (`completarContato`). Conversa `@lid` que existia SEM contato ganha contato e card
+ * quando o telefone chega.
  *
  * ## 🔴 Contrato inegociável: NUNCA lança
  *
@@ -134,6 +135,11 @@ export interface ConversationPorts {
     chaveTelefone: string;
     lid: string;
   }): Promise<boolean>;
+  /**
+   * Story 2.83 — liga o contato a uma conversa que não tem nenhum. `false` = outra
+   * entrega ligou antes, ou não deu: quem chama não cria card.
+   */
+  vincularContato(input: { conversationId: string; contactId: string }): Promise<boolean>;
   /** Story 2.83 — telefone (só de apelido `resolved`) e nome que faltavam no contato. */
   completarContato(input: {
     contactId: string;
@@ -278,6 +284,19 @@ async function decidir(
   const phone = telefoneDoAlias ?? (eventoLid ? null : event.contactPhone);
   progresso.aliasResolvido = aliasResolvido;
 
+  // Card — passa pela guarda de card aberto (2.56 AC3).
+  const garantirCardDe = async (contactId: string, conversationId: string): Promise<void> => {
+    const regra = await ports.regraDeEntrada();
+    if (!regra) return;
+    progresso.dealId = await ports.garantirCard({
+      contactId,
+      boardId: regra.boardId,
+      stageId: regra.stageId,
+      conversationId,
+      titulo: titulo(event.contactName, phone),
+    });
+  };
+
   const reusar = async (conversa: ConversaEncontrada): Promise<IdentityOutcome> => {
     progresso.conversationId = conversa.conversationId;
     progresso.contactId = conversa.contactId;
@@ -290,6 +309,16 @@ async function decidir(
         nome: event.contactName,
         conversaLid: eventoLid,
       });
+    } else if (!conversa.contactId && telefone) {
+      // A conversa já está no `progresso`: falhar daqui em diante não perde a mensagem.
+      const contactId = await ports.resolverContato({ phone: telefone, nome: event.contactName });
+      if (
+        contactId &&
+        (await ports.vincularContato({ conversationId: conversa.conversationId, contactId }))
+      ) {
+        progresso.contactId = contactId;
+        await garantirCardDe(contactId, conversa.conversationId);
+      }
     }
     return { ...progresso };
   };
@@ -397,21 +426,7 @@ async function decidir(
   progresso.conversationId = conversationId;
   progresso.identidadeNaoConfirmada = precisaMarcar;
 
-  // Card — passa pela guarda de card aberto (2.56 AC3).
-  let dealId: string | null = null;
-  if (contactId) {
-    const regra = await ports.regraDeEntrada();
-    if (regra) {
-      dealId = await ports.garantirCard({
-        contactId,
-        boardId: regra.boardId,
-        stageId: regra.stageId,
-        conversationId,
-        titulo: titulo(event.contactName, phone),
-      });
-      progresso.dealId = dealId;
-    }
-  }
+  if (contactId) await garantirCardDe(contactId, conversationId);
 
   // ---------------------------------------------------------------------------
   // 6. Identidade não confirmada (2.56 AC4 / D2 = B)
@@ -421,7 +436,7 @@ async function decidir(
       alias: event.lid,
       motivo: statusDoAlias === "ambiguous" ? MOTIVO_AMBIGUO : MOTIVO_SEM_TELEFONE,
       conversationId,
-      dealId,
+      dealId: progresso.dealId,
     });
   }
 

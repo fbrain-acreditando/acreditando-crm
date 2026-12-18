@@ -6,7 +6,7 @@ import { ptBR } from 'date-fns/locale';
 import { Clock, User } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { sanitizeUrl } from '@/lib/utils/sanitize';
-import { CONTATO_SEM_NOME } from '@/lib/messaging/conversa-sem-telefone';
+import { nomeVisivel } from '@/lib/messaging/conversa-sem-telefone';
 import { ChannelIndicator } from './ChannelIndicator';
 import { PresenceIndicator } from './PresenceIndicator';
 import type { ConversationView } from '@/lib/messaging/types';
@@ -47,7 +47,7 @@ export const ConversationItem = memo(function ConversationItem({
   // Esta ordem é a MESMA do ContactPanel:162. Antes desta story as duas telas
   // liam de fontes diferentes e só concordavam porque nada nunca atualizava o
   // contato; o primeiro rename é que faria a divergência aparecer.
-  const displayName = contactName || externalContactName || CONTATO_SEM_NOME;
+  const displayName = nomeVisivel(contactName, externalContactName);
   const timeAgo = lastMessageAt
     ? formatDistanceToNow(new Date(lastMessageAt), { addSuffix: true, locale: ptBR })
     : '';

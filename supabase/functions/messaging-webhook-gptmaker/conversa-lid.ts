@@ -11,7 +11,9 @@
  * - `conversaSemChatProprio`: a conversa gravada com a chave do telefone existe de
  *   verdade no fornecedor, ou só no CRM?
  *
- * Nenhuma das duas lança. Na dúvida (erro de leitura) a resposta é a que NÃO mexe
+ * E uma escrita, `vincularContato`: liga o contato à conversa que nasceu sem nenhum.
+ *
+ * Nenhuma das três lança. Na dúvida (erro de leitura) a resposta é a que NÃO mexe
  * em nada: sem sucessora, "pode ter chat próprio".
  *
  * @module supabase/functions/messaging-webhook-gptmaker/conversa-lid
@@ -36,6 +38,16 @@ interface ConsultaDeConversa {
 
 export interface ConversaLidClient {
   from(table: string): { select(cols: string): ConsultaDeConversa };
+}
+
+interface AtualizacaoDeConversa {
+  eq(col: string, val: unknown): AtualizacaoDeConversa;
+  is(col: string, val: null): AtualizacaoDeConversa;
+  select(cols: string): Promise<{ data: Array<{ id: string }> | null; error: DbError | null }>;
+}
+
+export interface VincularContatoClient {
+  from(table: string): { update(values: Record<string, unknown>): AtualizacaoDeConversa };
 }
 
 const mensagemDe = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -120,6 +132,33 @@ export async function conversaSemChatProprio(
     return mensagens.length === 0;
   } catch (e) {
     log(`[GPTMaker] lid — erro inesperado ao conferir a conversa: ${mensagemDe(e)}`);
+    return false;
+  }
+}
+
+/**
+ * Liga o contato à conversa que ainda não tem nenhum. A condição "ainda sem contato"
+ * vai no próprio `UPDATE`: de duas entregas simultâneas, só uma recebe `true`.
+ */
+export async function vincularContato(
+  client: VincularContatoClient,
+  input: { conversationId: string; contactId: string },
+  log: (msg: string) => void = () => {}
+): Promise<boolean> {
+  try {
+    const { data, error } = await client
+      .from("messaging_conversations")
+      .update({ contact_id: input.contactId })
+      .eq("id", input.conversationId)
+      .is("contact_id", null)
+      .select("id");
+    if (error) {
+      log(`[GPTMaker] lid — falha ao ligar o contato à conversa ${input.conversationId}: ${error.message ?? "sem detalhe"}`);
+      return false;
+    }
+    return !!data && data.length > 0;
+  } catch (e) {
+    log(`[GPTMaker] lid — erro inesperado ao ligar o contato: ${mensagemDe(e)}`);
     return false;
   }
 }
