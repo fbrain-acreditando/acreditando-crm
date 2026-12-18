@@ -30,6 +30,7 @@ import {
   type GptMakerCredentials,
   type GptMakerChat,
 } from '@/lib/messaging/providers/whatsapp/gptmaker.provider';
+import { CONTATO_SEM_NOME } from '@/lib/messaging/conversa-sem-telefone';
 
 // A importação faz N chamadas à API do GPT Maker (1 por chat + páginas de mensagens).
 export const maxDuration = 60;
@@ -45,15 +46,18 @@ interface RouteParams {
   params: Promise<{ id: string }>;
 }
 
-/** Normaliza telefone para o formato do CRM (+55...). */
+/**
+ * Normaliza telefone para o formato do CRM (+55...).
+ *
+ * Story 2.83 — `…@lid` não é telefone: tirar só os dígitos dele inventava um número.
+ */
 function normalizePhone(raw: string | undefined | null): string | null {
-  if (!raw) return null;
+  if (!raw || raw.includes('@')) return null;
   const digits = raw.replace(/\D/g, '');
   if (digits.length < 8) return null;
   return `+${digits}`;
 }
 
-/** Nome exibível do chat, com o telefone como último recurso. */
 /**
  * Nome de exibição do contato de um chat do GPT Maker.
  *
@@ -75,9 +79,13 @@ function normalizePhone(raw: string | undefined | null): string | null {
  * `userName` foi **removido da lista de propósito**: ele nunca é o contato, então
  * nem como último recurso serve. Quando o GPT Maker não tem nome (acontece: 4 dos
  * 11 casos vinham com `name: ""`), o telefone é a resposta honesta.
+ *
+ * Story 2.83 (D6) — o id do chat não é nome: sem nome e sem telefone devolve `null`.
+ * A API também repete o código em `name`/`title` (`…@lid`); esse não conta.
  */
-export function chatDisplayName(chat: GptMakerChat, phone: string | null): string {
-  return chat.name || chat.title || phone || chat.id;
+export function chatDisplayName(chat: GptMakerChat, phone: string | null): string | null {
+  const nome = [chat.name, chat.title].find((n) => n && !/@(lid|s\.whatsapp\.net|g\.us)$/i.test(n.trim()));
+  return nome || phone || null;
 }
 
 export async function POST(req: Request, { params }: RouteParams) {
@@ -252,7 +260,8 @@ export async function POST(req: Request, { params }: RouteParams) {
               .from('contacts')
               .insert({
                 organization_id: profile.organization_id,
-                name: displayName,
+                // `contacts.name` é NOT NULL: sem nome é vazio (2.56, AC8).
+                name: displayName ?? '',
                 phone,
                 source: 'whatsapp',
                 avatar,
@@ -261,7 +270,7 @@ export async function POST(req: Request, { params }: RouteParams) {
               .single();
 
             if (contactErr) {
-              report.errors.push(`Contato de "${displayName}": ${contactErr.message}`);
+              report.errors.push(`Contato de "${displayName ?? CONTATO_SEM_NOME}": ${contactErr.message}`);
             } else {
               contactId = newContact.id;
             }
@@ -293,7 +302,7 @@ export async function POST(req: Request, { params }: RouteParams) {
             .single();
 
           if (convErr) {
-            report.errors.push(`Conversa de "${displayName}": ${convErr.message}`);
+            report.errors.push(`Conversa de "${displayName ?? CONTATO_SEM_NOME}": ${convErr.message}`);
             report.chats.skipped++;
             continue;
           }
@@ -331,14 +340,14 @@ export async function POST(req: Request, { params }: RouteParams) {
                     board_id: rule.board_id,
                     stage_id: stageId,
                     contact_id: contactId,
-                    title: `${displayName} - WhatsApp`,
+                    title: `${displayName ?? CONTATO_SEM_NOME} - WhatsApp`,
                     value: 0,
                   })
                   .select('id')
                   .single();
 
                 if (dealErr) {
-                  report.errors.push(`Deal de "${displayName}": ${dealErr.message}`);
+                  report.errors.push(`Deal de "${displayName ?? CONTATO_SEM_NOME}": ${dealErr.message}`);
                 } else {
                   report.deals.created++;
                   await supabase

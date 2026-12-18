@@ -72,9 +72,16 @@ describe('chatDisplayName — a cadeia de fallback', () => {
     expect(chatDisplayName(chat({}), '+5511999999999')).toBe('+5511999999999');
   });
 
-  it('cai para o id quando não há nem telefone', () => {
-    const c = chat({});
-    expect(chatDisplayName(c, null)).toBe(c.id);
+  // Story 2.83 (D6): era o id do chat, e o código aparecia como nome e título.
+  it('sem nome e sem telefone devolve null, nunca o id do chat', () => {
+    expect(chatDisplayName(chat({}), null)).toBeNull();
+  });
+
+  it('código do WhatsApp em `name` ou `title` não é nome', () => {
+    const codigo = '150439900001486@lid';
+    expect(chatDisplayName(chat({ name: codigo, title: codigo }), null)).toBeNull();
+    expect(chatDisplayName(chat({ name: codigo, title: 'Lead A' }), null)).toBe('Lead A');
+    expect(chatDisplayName(chat({ name: codigo }), '+5511900001486')).toBe('+5511900001486');
   });
 
   it('trata string vazia como ausência — não devolve nome em branco', () => {

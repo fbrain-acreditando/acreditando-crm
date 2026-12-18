@@ -101,6 +101,14 @@ import {
 // Story 2.63 — conversa achada pela outra forma do telefone (com/sem o 9º
 // dígito) passa a ter a chave do fornecedor; senão o envio pelo CRM falha.
 import { alinharChaveDaConversa, type ChaveConversaClient } from "./chave-da-conversa.ts";
+// Story 2.83 — a chave `@lid` é a que funciona no fornecedor: fica. O telefone que
+// aparece depois entra no MESMO contato, em vez de criar outro card.
+import {
+  conversaSemChatProprio,
+  lerSucessora,
+  type ConversaLidClient,
+} from "./conversa-lid.ts";
+import { completarContato, type CompletarContatoClient } from "./completar-contato.ts";
 // Story 2.73 — a nota gravada pela API pública da IA do WhatsApp (`add-message`)
 // volta com a chave `public-api-…` e criava contato + conversa + card falsos em
 // "Lead novo" (160 em 10/11). Evento com essa chave é registrado e ignorado.
@@ -940,8 +948,7 @@ async function findConversation(
  * Garante conversa + contato (+ deal, se houver routing rule).
  *
  * 📌 **Aqui só moram os ADAPTADORES.** A decisão — resolver o `@lid`, achar ou
- * criar a conversa, marcar identidade não confirmada, apontar a conversa antiga
- * — vive em `conversation-identity.ts` e tem teste (`conversation-identity.test.ts`).
+ * criar a conversa, marcar identidade não confirmada, completar o contato — vive em `conversation-identity.ts` e tem teste (`conversation-identity.test.ts`).
  * Foi para lá justamente porque ESTE arquivo não é checado pelo `tsc` e não era
  * coberto por teste nenhum (achado ALTA-1 do @qa).
  *
@@ -1012,15 +1019,16 @@ async function ensureConversation(
           channel_id: channel.id,
           business_unit_id: channel.business_unit_id,
           external_contact_id: input.chatId,
-          external_contact_name: input.nome ?? input.phone ?? input.chatId,
+          // Story 2.83, AC1 — sem nome e sem telefone fica NULO; nunca a chave.
+          external_contact_name: input.nome ?? input.phone,
           contact_id: input.contactId,
           status: "open",
           priority: "normal",
           metadata: {
             gptmaker_chat_id: input.chatId,
             gptmaker_phone: input.phone,
-            // O lid fica gravado mesmo quando o alias resolveu: é o rastro de
-            // que esta conversa já foi identificada pelo número oculto.
+            // O lid fica gravado mesmo quando o alias resolveu: diz de qual
+            // número oculto é esta conversa.
             ...(input.lid ? { gptmaker_lid: input.lid } : {}),
             ...(input.identidadeNaoConfirmada ? { identidade_nao_confirmada: true } : {}),
             source: "gptmaker",
@@ -1068,7 +1076,26 @@ async function ensureConversation(
       );
     },
 
-    marcarSucessao: (antiga, nova) => marcarSucessaoDaConversa(supabase, antiga, nova),
+    // Story 2.83 — os três módulos absorvem o próprio erro.
+    lerSucessora: (conversationId) =>
+      lerSucessora(
+        supabase as unknown as ConversaLidClient,
+        { channelId: channel.id, conversationId },
+        (msg) => console.log(msg)
+      ),
+
+    conversaSemChatProprio: (input) =>
+      conversaSemChatProprio(supabase as unknown as ConversaLidClient, input, (msg) =>
+        console.log(msg)
+      ),
+
+    completarContato: async (input) => {
+      await completarContato(
+        supabase as unknown as CompletarContatoClient,
+        { organizationId: channel.organization_id, ...input },
+        (msg) => console.log(msg)
+      );
+    },
   };
 
   const resultado = await garantirIdentidadeDaConversa(ports, {
@@ -1093,57 +1120,6 @@ async function ensureConversation(
   }
 
   return { conversationId: resultado.conversationId, contactId: resultado.contactId };
-}
-
-/**
- * Deixa o ponteiro `sucedida_por` na conversa antiga do lid — achado MÉDIA-2.
- *
- * Quando o alias resolve, a conversa passa a ser a do telefone. Medido em 23/09:
- * **93 dos 94 lids resolvidos não têm gêmea**, ou seja, o caso COMUM é nascer
- * uma conversa nova e a `@lid` **emudecer** — sem nada, em lugar nenhum,
- * apontando para onde a conversa continuou.
- *
- * Isto não move nem apaga nada (D3 = não mexer no passado): só acrescenta o
- * ponteiro no metadata. Falhar aqui não desfaz nada.
- */
-async function marcarSucessaoDaConversa(
-  supabase: ReturnType<typeof createClient>,
-  conversationIdAntiga: string,
-  conversationIdNova: string
-): Promise<void> {
-  try {
-    const { data: conv, error: readErr } = await supabase
-      .from("messaging_conversations")
-      .select("metadata")
-      .eq("id", conversationIdAntiga)
-      .maybeSingle();
-
-    if (readErr) {
-      console.error("[GPTMaker] Falha ao ler metadata da conversa antiga:", readErr);
-      return;
-    }
-
-    const metadata = (conv?.metadata as Record<string, unknown>) || {};
-    // Idempotente e sem reescrever histórico: o primeiro ponteiro fica.
-    if (metadata.sucedida_por === conversationIdNova) return;
-
-    const { error: updErr } = await supabase
-      .from("messaging_conversations")
-      .update({
-        metadata: {
-          ...metadata,
-          sucedida_por: conversationIdNova,
-          sucedida_em: new Date().toISOString(),
-        },
-      })
-      .eq("id", conversationIdAntiga);
-
-    if (updErr) {
-      console.error("[GPTMaker] Falha ao gravar `sucedida_por` (não fatal):", updErr);
-    }
-  } catch (e) {
-    console.error("[GPTMaker] Erro inesperado ao marcar sucessão (não fatal):", e);
-  }
 }
 
 /**

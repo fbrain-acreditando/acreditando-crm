@@ -274,6 +274,23 @@ describe('AC3 — conversa existente', () => {
     expect(h.prov.sendMessage).not.toHaveBeenCalled();
   });
 
+  // Story 2.83, T4 — nos 15 casos do mesmo contato a busca acha a viva e a aposentada.
+  it('contato com a conversa viva e a aposentada ⇒ devolve a viva, em qualquer ordem', async () => {
+    const lid = `${CANAL_FORNECEDOR}-150439900001486@lid`;
+    const aposentada = {
+      id: 'conv-aposentada', organization_id: ORG, channel_id: CANAL, contact_id: CONTATO,
+      external_contact_id: `${lid}#sucedida`, metadata: {},
+    };
+    const viva = { ...aposentada, id: 'conv-viva', external_contact_id: lid };
+    for (const ordem of [[aposentada, viva], [viva, aposentada]]) {
+      banco.db.tabelas.messaging_conversations = ordem.map((c) => ({ ...c }));
+      const res = await POST(pedirJson({ dealId: DEAL, text: 'Olá' }));
+      expect(res.status).toBe(409);
+      expect((await res.json()).conversationId).toBe('conv-viva');
+    }
+    expect(h.prov.sendMessage).not.toHaveBeenCalled();
+  });
+
   it('conversa com inicio_falhou E mensagens ⇒ 409 normal, sem disparo', async () => {
     banco.db.tabelas.messaging_conversations.push({
       id: 'conv-real', organization_id: ORG, channel_id: CANAL, contact_id: CONTATO,

@@ -21,6 +21,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { SendMessageParams, SendMessageResult } from '@/lib/messaging/types';
+import { ehConversaAposentada } from '@/lib/messaging/conversa-sem-telefone';
 import {
   chavesDaConversa,
   mascararDigitos,
@@ -393,7 +394,10 @@ export async function iniciarConversa(args: {
     if (n === 0) reaproveitar = lista[0];
   }
   if (lista.length > 0 && !reaproveitar) {
-    const existente = lista.find((c) => c.metadata?.inicio_falhou !== true) ?? lista[0];
+    // Story 2.83 — a aposentada é só leitura: havendo outra, abre a outra.
+    const abertas = lista.filter((c) => !ehConversaAposentada(c.external_contact_id));
+    const candidatas = abertas.length > 0 ? abertas : lista;
+    const existente = candidatas.find((c) => c.metadata?.inicio_falhou !== true) ?? candidatas[0];
     await registrar(db, {
       acao: ACAO_INICIAR, orgId, userId, conversationId: existente.id,
       resultado: 'ja_tem_conversa', detalhes: base,

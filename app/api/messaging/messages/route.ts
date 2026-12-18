@@ -8,6 +8,11 @@ import {
   getConversationCache,
   setConversationCache,
 } from '@/lib/messaging/conversation-cache';
+import {
+  CODIGO_CONVERSA_SUCEDIDA,
+  TEXTO_CONVERSA_SUCEDIDA,
+  ehConversaAposentada,
+} from '@/lib/messaging/conversa-sem-telefone';
 
 type ChannelInfo = { id: string; channel_type: string; provider: string };
 
@@ -92,6 +97,14 @@ export async function POST(request: NextRequest) {
         external_contact_id: externalContactId,
         channel,
       });
+    }
+
+    // Story 2.83 (D5) — conversa aposentada é só leitura: recusa antes de gravar.
+    if (ehConversaAposentada(externalContactId)) {
+      return NextResponse.json(
+        { code: CODIGO_CONVERSA_SUCEDIDA, message: TEXTO_CONVERSA_SUCEDIDA },
+        { status: 409 }
+      );
     }
 
     // Create message record in database (pending state)

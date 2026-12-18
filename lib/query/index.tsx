@@ -41,6 +41,7 @@ import {
 import React from 'react';
 import { useNotificationStore } from '@/lib/stores';
 import { ERROR_CODES, getErrorMessage } from '@/lib/validations/errorCodes';
+import { CODIGO_CONVERSA_SUCEDIDA } from '@/lib/messaging/conversa-sem-telefone';
 
 // ============ TRATAMENTO DE ERROS ============
 
@@ -82,7 +83,10 @@ const handleQueryError = (error: unknown) => {
     // API error with code
     else if ('code' in error) {
       const apiError = error as unknown as APIError;
-      if (apiError.status === 401) {
+      if (apiError.code === CODIGO_CONVERSA_SUCEDIDA) {
+        // Story 2.83 — o texto diz à atendente onde a conversa continua.
+        errorMessage = apiError.message;
+      } else if (apiError.status === 401) {
         errorMessage = getErrorMessage(ERROR_CODES.API_UNAUTHORIZED);
       } else if (apiError.status === 404) {
         errorMessage = getErrorMessage(ERROR_CODES.API_NOT_FOUND);

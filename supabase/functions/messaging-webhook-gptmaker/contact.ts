@@ -44,6 +44,14 @@ export interface ContactResolverClient {
 // =============================================================================
 
 /**
+ * Texto do card quando não há nome nem telefone (story 2.83, D3). Só para TÍTULO
+ * de card: no contato o nome continua vazio. O trigger
+ * `propagate_contact_name_change` reconhece exatamente este texto — mudar aqui
+ * exige mudar a função no banco.
+ */
+export const CONTATO_SEM_NOME = "Contato sem nome";
+
+/**
  * O nome com que o contato é GRAVADO.
  *
  * O parser já reprova identificador do WhatsApp (`sanitizeContactName`), então

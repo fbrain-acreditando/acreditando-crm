@@ -191,7 +191,7 @@ export function useSendMessage() {
 
       if (!response.ok) {
         const error = await response.json();
-        throw new Error(error.message || 'Failed to send message');
+        throw Object.assign(new Error(error.message || 'Failed to send message'), error.code ? { code: error.code } : {});
       }
 
       return response.json();
@@ -408,7 +408,7 @@ export function useRetryMessage() {
 
       if (!response.ok) {
         const error = await response.json();
-        throw new Error(error.message || 'Failed to retry message');
+        throw Object.assign(new Error(error.message || 'Failed to retry message'), error.code ? { code: error.code } : {});
       }
 
       return response.json();
